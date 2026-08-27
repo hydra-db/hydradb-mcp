@@ -310,10 +310,13 @@ export function resolveRequestCredentials(
 	// takes `database` or fails with NoDatabaseError. This widens nothing: the
 	// API key alone decides which org's databases a call can reach, and the
 	// header only chose a default inside that org.
+	//
+	// An unauthenticated request runs under the operator's identity and takes
+	// its database ONLY from the environment.
 	const database =
 		(callerAuthenticated
 			? headerDatabase
-			: (headerDatabase ?? readEnv(env, "HYDRADB_DATABASE", "HYDRA_DB_TENANT_ID", noopWarn))) ?? "";
+			: readEnv(env, "HYDRADB_DATABASE", "HYDRA_DB_TENANT_ID", noopWarn)) ?? "";
 
 	// Collection is a partition WITHIN the resolved database, not a
 	// cross-tenant boundary, and it follows the same coupled rule as the
@@ -388,16 +391,21 @@ function resolveRequestGraphConfig(
 	const defaultDatabase = callerAuthenticated ? database : base.database;
 	return {
 		enabled: base.enabled,
-		database: headerValue(headers, HEADER_GRAPH_DATABASE) ?? defaultDatabase,
+		database: callerAuthenticated
+			? (headerValue(headers, HEADER_GRAPH_DATABASE) ?? defaultDatabase)
+			: defaultDatabase,
 		// For an OAuth connection the graph collection defaults to the one the
 		// user approved, NOT the operator's `HYDRADB_GRAPH_COLLECTION`. On a
 		// hosted process that environment value is one namespace shared by every
 		// tenant, so inheriting it would run one user's graph calls somewhere
 		// they never approved and everyone else can reach.
+		// For an unauthenticated request, client headers are ignored and the
+		// operator's graph collection is strictly enforced.
 		collection:
 			identity?.collection ??
-			headerValue(headers, HEADER_GRAPH_COLLECTION) ??
-			base.collection,
+			(callerAuthenticated
+				? (headerValue(headers, HEADER_GRAPH_COLLECTION) ?? base.collection)
+				: base.collection),
 	};
 }
 
