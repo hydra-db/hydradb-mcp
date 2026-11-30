@@ -147,6 +147,24 @@ To turn the graph tools off entirely:
 HYDRADB_MCP_GRAPH_TOOLS=0   # withhold all three
 ```
 
+#### Direct connection with a graph database token
+
+A graph database token (`hdbg_...`) is bound to one database and carries the same permissions over Bolt, HTTPS and MCP. With one configured, `hydradb_graph_query` sends Cypher straight to the graph engine instead of through the API key's graph path:
+
+```
+HYDRADB_GRAPH_URL=https://<graph endpoint>
+HYDRADB_GRAPH_TOKEN=hdbg_...
+```
+
+- The token decides the database. A per-call `database` can only name it (`HYDRADB_GRAPH_DATABASE` gives it a name to report and check against).
+- Rows come back in the same shape as above. A result larger than `max_rows` comes back in pages: the response gives `next_cursor` and `query_id`, and the next call passes both with the same query, params and `max_rows`. Request each page once: every request with a cursor advances it.
+- Context graphs are read-only. A token issued for a context database reads with `MATCH` and `RETURN`; any write is refused and nothing changes.
+- A refused token (401), a request outside the token's database or a write on a read-only token (403), a syntax error, a timeout and an engine limit each come back with what to do next. Nothing on this path is retried.
+- `hydradb_graph_collections` and `hydradb_graph_admin` keep using the API key.
+- `HYDRADB_GRAPH_URL` must be `https://` (plain `http://` only for `localhost`). A token with no URL stops the server at startup.
+
+For an engine that still addresses requests by namespace, graph and cell, set `HYDRADB_GRAPH_NAMESPACE`, `HYDRADB_GRAPH_ID` (default `default`) and `HYDRADB_GRAPH_CELL` (default `cell-0`). With a namespace set, a `collection` becomes a child segment of it, encoded as the engine encodes collection names.
+
 ### Deprecated aliases
 
 The previous `hydra_db_*` tool names are **no longer registered by default** as
@@ -550,6 +568,11 @@ Checks whether ingested sources have finished indexing.
 | `HYDRADB_GRAPH_DATABASE` | Default graph database for the Cypher tools | `HYDRADB_DATABASE` |
 | `HYDRADB_GRAPH_COLLECTION` | Default graph collection | `default` |
 | `HYDRADB_MCP_GRAPH_TOOLS` | Register the graph tools (`0` withholds them) | *on* |
+| `HYDRADB_GRAPH_URL` | Graph engine endpoint for a direct connection (see "Direct connection with a graph database token") | *none* |
+| `HYDRADB_GRAPH_TOKEN` | Graph database token for a direct connection | *none* — unset means the API-key graph path |
+| `HYDRADB_GRAPH_NAMESPACE` | Namespace path the engine expects, when it needs one named | *none* |
+| `HYDRADB_GRAPH_ID` | Graph id in the engine's query path | `default` |
+| `HYDRADB_GRAPH_CELL` | Engine cell the database lives in | `cell-0` |
 | `HYDRADB_MCP_CONNECTOR_TOOLS` | Register the connector tools (`0` withholds them) | *on* |
 | `HYDRADB_OAUTH_ISSUER` | Authorization server and connector-completion dashboard origin | `https://app.hydradb.com` for connector links |
 | `HYDRADB_MCP_DATABASE_TOOLS` | Register the database management tools (`0` withholds them) | *on* |
@@ -700,6 +723,8 @@ number of independent users. The headers a request may send:
 | `X-HydraDB-Collection` | Default collection (sub-tenant); unset means the workspace's own collection | No |
 | `X-HydraDB-Graph-Database` | Default graph database for the Cypher tools; defaults to the request's database | No |
 | `X-HydraDB-Graph-Collection` | Default graph collection; defaults to `default` | No |
+| `X-HydraDB-Graph-Token` | Graph database token: `hydradb_graph_query` runs on the graph engine at the operator's `HYDRADB_GRAPH_URL`. Not accepted on an OAuth connection | No |
+| `X-HydraDB-Graph-Namespace` | Namespace path for that token, when the engine needs one named | No |
 
 \* Unless the server was started with `HYDRADB_API_KEY` / `HYDRADB_DATABASE` in
 its environment (single-tenant self-host, below), in which case a request may
