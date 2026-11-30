@@ -444,6 +444,7 @@ export interface ConversationTurn {
 }
 
 export interface IngestGraphEntity {
+	id?: string;
 	name: string;
 	type: string;
 	namespace?: string;

@@ -112,7 +112,7 @@ const PARAM = {
 		"is the point, such as an error message, a config key, or an identifier. " +
 		"Unset is not 'or': unset is semantic search.",
 	expiry_seconds:
-		"How long the download link stays valid, in seconds. Only meaningful with " +
+		"How long the download link stays valid, from 60 to 604800 seconds. Only meaningful with " +
 		"mode 'url' or 'both'; ignored otherwise.",
 	graph_context:
 		"Include knowledge-graph relations (default: true). These are the entity paths — " +
@@ -174,7 +174,9 @@ const PARAM = {
 		"send this with infer false or with kind knowledge. Maximum 4000 characters.",
 	graph:
 		"Caller-supplied graph for this item, as {entities, relations}. MCP keys the API " +
-		"graph payload by the item's source_id and generates an id when needed.",
+		"graph payload by the item's source_id and generates a source id when needed. " +
+		"An entity may set an exact id of at most 256 UTF-8 bytes; the same entity id " +
+		"identifies one node per database and collection.",
 	items:
 		"Batch of 1 to 100 same-kind items. Each item requires exactly one of text or " +
 		"turns. Do not combine items with top-level text or turns.",
@@ -566,7 +568,7 @@ export const TOOL_DESCRIPTIONS = {
 
 	[TOOL_NAMES.DATABASE_DELETE]: {
 		title: "Delete a Hydra DB Database",
-		description: `Permanently delete a database and all data inside it. This cannot be undone. Confirm the exact name with ${TOOL_NAMES.DATABASES}. The connection's own default database is refused because deleting it would break the active connection.`,
+		description: `Permanently delete a database and all data inside it. This cannot be undone. Acceptance schedules background cleanup; it does not confirm cleanup has finished. A mapping conflict must be resolved before retrying. Confirm the exact name with ${TOOL_NAMES.DATABASES}. The connection's own default database is refused because deleting it would break the active connection.`,
 		params: { database: "Database to delete. Required. It cannot be this connection's default database." },
 	},
 
@@ -593,7 +595,7 @@ export const TOOL_DESCRIPTIONS = {
 
 	[TOOL_NAMES.DATABASE_STATS]: {
 		title: "Get Database Statistics",
-		description: "Get database-wide knowledge and memory row counts. Use it when the user asks how much data a database contains; unlike collection discovery, this tool fails if stats are unavailable.",
+		description: "Get database-wide statistics. row_count counts indexed chunks across all collections, not source documents. Use it when the user asks how much data a database contains; unlike collection discovery, this tool fails if stats are unavailable.",
 		params: { database: DATABASE_PARAM },
 	},
 

@@ -4283,6 +4283,10 @@ export function createHydraDBServer(
 	const graphSchema = z.object({
 		entities: z
 			.record(z.object({
+				id: z.string().min(1).refine(
+					(id) => Buffer.byteLength(id, "utf8") <= 256 && id === id.trim() && !/\p{Cc}/u.test(id),
+					{ message: "graph entity id must be at most 256 bytes with no surrounding whitespace or control characters" },
+				).optional(),
 				name: z.string(),
 				type: z.string(),
 				namespace: z.string().optional(),
@@ -4661,7 +4665,8 @@ export function createHydraDBServer(
 		expiry_seconds: z
 			.number()
 			.int()
-			.min(1)
+			.min(60)
+			.max(604800)
 			.optional()
 			.describe(TOOL_DESCRIPTIONS[TOOL_NAMES.INSPECT].params.expiry_seconds),
 		acl: z
@@ -5462,7 +5467,7 @@ export function createHydraDBServer(
 				const result = await databaseWrite(() => hydra.databases.delete(input.database, { signal }));
 
 				return structuredResult(
-					`Database "${result.database}" deletion was ${result.status}.`,
+					`Database "${result.database}" deletion was ${result.status}. Background cleanup is asynchronous.`,
 					{ database: result.database, status: result.status, message: result.message ?? null },
 				);
 			},
