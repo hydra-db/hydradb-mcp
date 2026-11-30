@@ -434,6 +434,20 @@ test("hydradb_databases surfaces an API error on an unconfined connection", asyn
 	await client.close();
 });
 
+test("hydradb_databases lists only what the API listed, and says when the default is missing", async () => {
+	const { hydra } = mockHydra({ databases: { databases: ["analytics"] } });
+	const client = await connect(hydra);
+	const result = await client.callTool({ name: "hydradb_databases", arguments: {} });
+	const text = toolText(result);
+
+	assert.notEqual(result.isError, true);
+	assert.deepEqual((result.structuredContent as { databases: string[] }).databases, ["analytics"]);
+	assert.match(text, /^1 database\(s\):\n {2}- analytics\n/);
+	assert.doesNotMatch(text, /db_test {2}\(default for this connection\)/);
+	assert.match(text, /default database for this connection, "db_test", is not among them/);
+	await client.close();
+});
+
 test("hydradb_ingest accepts turns-only input (no text)", async () => {
 	const { hydra, calls } = mockHydra();
 	const client = await connect(hydra);
@@ -995,7 +1009,7 @@ test("hydradb_ingest does not append a second markdown extension", async () => {
 	await client.close();
 });
 
-test("hydradb_ingest preserves a supplied knowledge title separately from the filename", async () => {
+test("hydradb_ingest sends a knowledge title as the filename and never as a metadata key", async () => {
 	const { hydra, calls } = mockHydra();
 	const client = await connect(hydra);
 
@@ -1010,7 +1024,7 @@ test("hydradb_ingest preserves a supplied knowledge title separately from the fi
 	}).parse(calls.find((call) => call.method === "ingest")?.args);
 
 	assert.equal(request.documents[0]?.filename, "Runbook.md");
-	assert.deepEqual(JSON.parse(request.documentMetadata), [{ title: "Runbook" }]);
+	assert.deepEqual(JSON.parse(request.documentMetadata), [{}]);
 
 	await client.close();
 });
@@ -1047,7 +1061,6 @@ test("hydradb_ingest forwards every knowledge document field", async () => {
 	assert.equal(request.documents[0]?.filename, "Q3.md");
 	assert.deepEqual(JSON.parse(request.documentMetadata), [{
 		id: "report-q3",
-		title: "Q3.md",
 		metadata: { department: "finance" },
 		additional_metadata: { author: "Ada" },
 		relations: { ids: ["budget-2026"], properties: { type: "supports" } },
@@ -1159,7 +1172,7 @@ test("hydradb_ingest batches knowledge documents and keys their graphs by id", a
 		graphPayload: z.string(),
 	}).parse(calls.find((call) => call.method === "ingest")?.args);
 
-	const metadata = z.array(z.object({ id: z.string(), title: z.string() })).parse(
+	const metadata = z.array(z.object({ id: z.string() }).strict()).parse(
 		JSON.parse(request.documentMetadata),
 	);
 
@@ -1167,7 +1180,6 @@ test("hydradb_ingest batches knowledge documents and keys their graphs by id", a
 
 	assert.deepEqual(request.documents.map((document) => document.filename), ["First.md", "Second.md"]);
 	assert.deepEqual(metadata.map((item) => item.id), ["k1", "k2"]);
-	assert.deepEqual(metadata.map((item) => item.title), ["First", "Second.md"]);
 	assert.deepEqual(Object.keys(graphPayload), ["k2"]);
 	assert.equal(calls.filter((call) => call.method === "ingest").length, 1);
 
@@ -3240,6 +3252,32 @@ for (const [label, acl, expected] of [
 	});
 }
 
+test("hydradb_update with no collection edits the item in the collection it is stored in", async () => {
+	const { hydra, calls } = mockHydra({ list: { sources: [{ id: "doc-1", collection: "ws-default" }], total: 1 } }, { collection: null });
+	const client = await connect(hydra);
+	const result = await client.callTool({ name: "hydradb_update", arguments: { id: "doc-1", additional_metadata: { stage: "approved" } } });
+
+	assert.notEqual(result.isError, true, toolText(result));
+
+	const lookup = calls.find((call) => call.method === "list-fetch");
+
+	assert.deepEqual(lookup?.args.ids, ["doc-1"]);
+	assert.equal(lookup?.args.collection, undefined, "the lookup runs in the workspace default");
+	assert.equal(calls.find((call) => call.method === "update")?.args.collection, "ws-default");
+	await client.close();
+});
+
+test("hydradb_update with no collection names the id when the workspace default does not hold it", async () => {
+	const { hydra, calls } = mockHydra({ list: { sources: [], total: 0 } }, { collection: null });
+	const client = await connect(hydra);
+	const result = await client.callTool({ name: "hydradb_update", arguments: { id: "doc-9", additional_metadata: { stage: "approved" } } });
+
+	assert.equal(result.isError, true);
+	assert.match(toolText(result), /"doc-9" is not in the workspace default of database "db_test"/);
+	assert.equal(calls.some((call) => call.method === "update"), false, "nothing was sent");
+	await client.close();
+});
+
 test("hydradb_update omits ACL when it was not supplied", async () => {
 	const { hydra, calls } = mockHydra();
 	const client = await connect(hydra);
@@ -3762,6 +3800,20 @@ test("hydradb_query caps the total response even in full detail", async () => {
 
 	// And it must never cut a chunk header in half.
 	assert.doesNotMatch(text, /\[id: [^\]]*$/, "a severed id must not be left danging");
+});
+
+test("a cut query lists only the sources its text shows, and says it was cut", async () => {
+	const { hydra } = mockHydra({ query: longChunks(50, 5000) });
+	const client = await connect(hydra);
+	const result = await client.callTool({ name: "hydradb_query", arguments: { query: "q", detail: "full", max_results: 50, structured: true } });
+	const structured = result.structuredContent as { sources: { id: string }[]; shown?: number; total?: number; truncated?: boolean };
+	const inText = new Set([...toolText(result).matchAll(/\[id: (s\d+)\]/g)].map((match) => match[1]));
+
+	assert.equal(structured.truncated, true);
+	assert.equal(structured.total, 50);
+	assert.equal(structured.shown, inText.size);
+	assert.deepEqual(structured.sources.map((source) => source.id).filter((id) => !inText.has(id)), [], "sources the text left out");
+	await client.close();
 });
 
 // A live call with max_results=10 returned 15 chunks, and all 15 were rendered.
@@ -4876,6 +4928,18 @@ test("hydradb_subgraph lists members by depth with ids the other tools accept", 
 	assert.deepEqual(calls[0], { id: "thread-root", kind: "knowledge", depth: 3, maxSources: undefined, acl: undefined, database: undefined, collection: undefined });
 });
 
+// The API sends no title for an uploaded document's member; it has one all the same.
+test("hydradb_subgraph does not call a member without a title untitled", async () => {
+	const { text } = await subgraphText(
+		subgraphOf([{ source_id: "a", depth: 0 }, { source_id: "b", depth: 1, title: "Ledger ownership.md" }]),
+		{ id: "a" },
+	);
+
+	assert.doesNotMatch(text, /\(untitled\)/);
+	assert.match(text, /^- \[id: a\] \S depth 0/m);
+	assert.match(text, /^- \[id: b\] Ledger ownership\.md \S depth 1/m);
+});
+
 test("hydradb_subgraph says when max_sources clipped the traversal", async () => {
 	const { text, structured } = await subgraphText(
 		subgraphOf([{ source_id: "a", depth: 0 }, { source_id: "b", depth: 1 }], { is_truncated: true, max_depth_reached: 3 }),
@@ -5316,6 +5380,31 @@ test("an empty bare listing says where it looked and points at collections", asy
 	await client.close();
 });
 
+test("a memory listed with a title and no text shows the title labelled as one", async () => {
+	const { hydra } = mockHydra({ list: { user_memories: [{ memory_id: "m1", title: "Weekend running" }], total: 1 } });
+	const client = await connect(hydra);
+	const result = await client.callTool({ name: "hydradb_list", arguments: { kind: "memory" } });
+
+	assert.deepEqual((result.structuredContent as { items: unknown[] }).items, [{ id: "m1", title: "Weekend running" }]);
+	assert.match(toolText(result), /^1\. \[m1\] title: Weekend running$/m);
+	await client.close();
+});
+
+test("an empty listing by id names the id and the scope, not an empty database", async () => {
+	const { hydra } = mockHydra({ list: { user_memories: [], sources: [], total: 0 } }, { collection: null });
+	const client = await connect(hydra);
+
+	for (const [kind, ids] of [["knowledge", ["k-missing"]], ["memory", ["m-missing"]]] as const) {
+		const text = firstText(await client.callTool({ name: "hydradb_list", arguments: { kind, ids } }));
+
+		assert.match(text, new RegExp(`with id "${ids[0]}"`), `${kind}: ${text}`);
+		assert.match(text, /in database "db_test", workspace default/, `${kind}: ${text}`);
+		assert.doesNotMatch(text, /found in the workspace default/, `${kind}: ${text}`);
+	}
+
+	await client.close();
+});
+
 test("widened empty-result message names the trimmed database, not the raw argument", async () => {
 	const { hydra } = mockHydra({}, { collection: null });
 	const client = await connect(hydra);
@@ -5372,10 +5461,11 @@ test("feedback: a submission carrying neither text nor ground truth is refused l
 
 	const res = await client.callTool({
 		name: "hydradb_feedback",
-		arguments: { request_id: "8f1c0e8a-0000-4000-8000-000000000003" },
+		arguments: { request_id: "8f1c0e8a-0000-4000-8000-000000000003", rating: "negative" },
 	});
 
 	assert.equal(isError(res), true);
+	assert.match(toolText(res), /^send feedback text, ground_truth, or both\b/, "the validator's own refusal reaches the caller");
 	// Refused before the wire: the server would 400 on this too, and saying so
 	// without a round trip puts the message where the caller can still act.
 	assert.equal(calls.filter((c) => c.method === "feedback").length, 0);
@@ -5812,9 +5902,78 @@ test("hydradb_list bounds projected fields in structured output and says so", as
 
 	const projectedBytes = JSON.stringify(items.map((item) => item.fields ?? {})).length;
 
-	assert.ok(projectedBytes < 25_000, `the page's projected data stays bounded, got ${projectedBytes}`);
+	assert.ok(projectedBytes < 100_000, `the page's projected data stays bounded, got ${projectedBytes}`);
 	assert.equal(items.length, 30, "rows past the budget are still listed, by id");
 	assert.equal(items[29]?.fields_truncated, true);
+});
+
+// The additional_metadata a connector stores on one row: 600 to 760 characters
+// of JSON on the staging Asana, Linear and Sentry connectors.
+const connectorMetadata = (n: number) => ({
+	app_provider: "slack",
+	author_name: "Ada Lovelace",
+	channel_id: "C0123456789",
+	channel_name: "payments-oncall",
+	connector_id: "conn_01HZXABCDEFGHJKMNPQRSTVWXY",
+	github_issue_number: 4242 + n,
+	github_repo: "hydra-db/hydradb-application",
+	lance_id: `slack:T0123456789:C0123456789:1732780000.${String(n).padStart(6, "0")}`,
+	permalink: `https://example.slack.com/archives/C0123456789/p1732780000${String(n).padStart(6, "0")}`,
+	resource_id: "res_01HZXABCDEFGHJKMNPQRSTVWXY",
+	slack_ts: `1732780000.${String(n).padStart(6, "0")}`,
+	thread_ts: "1732779000.000050",
+	workspace: "T0123456789",
+});
+
+test("hydradb_list text shows every projected key of a connector row", async () => {
+	const metadata = connectorMetadata(1);
+
+	const { text, structured } = await listCall(
+		{ kind: "knowledge", include_fields: ["additional_metadata"] },
+		{ sources: [{ id: "s1", additional_metadata: metadata }], total: 1 },
+	);
+
+	assert.ok(
+		text.includes(`additional_metadata: ${JSON.stringify(metadata)}`),
+		`the text view must carry the whole field, got:\n${text}`,
+	);
+	assert.deepEqual(listedItems.parse(structured.items)[0]?.fields, { additional_metadata: metadata });
+});
+
+test("hydradb_list keeps the projected fields of every row on a full page of connector rows", async () => {
+	const rows = Array.from({ length: 100 }, (_, i) => ({ id: `s${i}`, additional_metadata: connectorMetadata(i) }));
+
+	const { text, structured } = await listCall(
+		{ kind: "knowledge", page_size: 100, include_fields: ["additional_metadata"] },
+		{ sources: rows, total: rows.length },
+	);
+
+	const items = listedItems.parse(structured.items);
+
+	assert.deepEqual(items.filter((item) => item.fields_truncated === true), [], "no row may lose fields");
+	assert.deepEqual(items[99]?.fields, { additional_metadata: connectorMetadata(99) });
+	assert.ok(text.includes(`"slack_ts":"1732780000.000099"`), "the last row is whole in the text view too");
+});
+
+test("hydradb_list says in the text which rows had fields cut", async () => {
+	const { text, structured } = await listCall(
+		{ kind: "knowledge", include_fields: ["additional_metadata"] },
+		{
+			sources: [
+				{ id: "big", additional_metadata: { note: "x".repeat(5_000) } },
+				{ id: "small", additional_metadata: { team: "infra" } },
+			],
+			total: 2,
+		},
+	);
+
+	const items = listedItems.parse(structured.items);
+	const lines = text.split("\n");
+	const cutNotice = /fields cut/;
+
+	assert.equal(items[0]?.fields_truncated, true);
+	assert.match(lines[lines.findIndex((line) => line.includes("[big]")) + 2] ?? "", cutNotice);
+	assert.equal(lines.filter((line) => cutNotice.test(line)).length, 1, "only the cut row carries the notice");
 });
 
 test("hydradb_list leaves small projected fields whole and unmarked", async () => {

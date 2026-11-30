@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { z } from "zod";
 
 import { MAX_FILE_BYTES, MAX_INLINE_FILE_BYTES, readLocal } from "../src/files.js";
 import { HydraDB } from "../src/hydra/index.js";
@@ -105,7 +106,7 @@ interface IngestArgs {
 	file?: { filename?: string; content_base64?: string; path?: string };
 	text?: string;
 	turns?: { user: string; assistant: string }[];
-	items?: Array<{ text: string }>;
+	items?: Array<{ text: string; title?: string }>;
 	app_knowledge?: Array<{ kind: "message"; fields: { body: string } }>;
 	kind?: string;
 	title?: string;
@@ -223,6 +224,130 @@ test("a query with no text chunks preserves table totals and PDF coverage", asyn
 	assert.deepEqual(result.structuredContent?.tabular_data, table);
 	assert.match(JSON.stringify(result.content), /PDF table coverage is unverified/);
 	assert.match(JSON.stringify(result.content), /12\.00/);
+});
+
+/** The /query body fields these tests check; any other field passes through. */
+const queryBody = z.object({
+	query: z.string(),
+	collection: z.string().optional(),
+	include_table_sql: z.boolean().optional(),
+	table_limit: z.number().optional(),
+	response_format: z.string().optional(),
+}).passthrough();
+
+/** The text of a tool result's first content block. */
+function firstText(result: { content?: unknown }): string {
+	return z.array(z.object({ text: z.string() })).parse(result.content)[0]?.text ?? "";
+}
+
+/** A /query `data` payload: a table answer, or the Markdown rendering. */
+type QueryData = string | {
+	chunks: [];
+	tabular_data?: { status: "ok"; answer_type?: string; sql?: string; records: Record<string, string | number>[] };
+};
+
+/** Mocks /query, answering with `data`, and records each request body sent. */
+function captureQueries(
+	t: { mock: { method: typeof import("node:test").mock.method } },
+	data: QueryData,
+): z.infer<typeof queryBody>[] {
+	const bodies: z.infer<typeof queryBody>[] = [];
+
+	t.mock.method(globalThis, "fetch", async (_input: Request | string | URL, init?: RequestInit) => {
+		bodies.push(queryBody.parse(JSON.parse(String(init?.body))));
+
+		return Response.json({ success: true, data, meta: { request_id: "r-table" } });
+	});
+
+	return bodies;
+}
+
+test("include_table_sql and table_limit reach /query and the SQL is shown", async (t) => {
+	const sql = "SELECT sum(\"Debit\") AS total FROM t_abc WHERE \"Date\" >= DATE '2024-10-01'";
+	const table = { status: "ok", answer_type: "computed", sql, records: [{ total: 2575000 }] };
+	const bodies = captureQueries(t, { chunks: [], tabular_data: table });
+	const client = await connect();
+
+	const result = await client.callTool({
+		name: "hydradb_query",
+		arguments: {
+			query: "October outflows", collection: "statements", include_table_sql: true, table_limit: 5, structured: true,
+		},
+	});
+
+	assert.equal(result.isError, undefined, JSON.stringify(result.content));
+	assert.equal(bodies.length, 1);
+	assert.equal(bodies[0]?.include_table_sql, true);
+	assert.equal(bodies[0]?.table_limit, 5);
+	// The SDK's own fields still go out as before.
+	assert.equal(bodies[0]?.query, "October outflows");
+	assert.equal(bodies[0]?.collection, "statements");
+	assert.deepEqual(result.structuredContent?.tabular_data, table);
+	const text = firstText(result);
+	assert.ok(text.includes(`SQL executed:\n\`\`\`sql\n${sql}\n\`\`\``), text);
+});
+
+test("a query without the table options sends neither field", async (t) => {
+	const bodies = captureQueries(t, { chunks: [], tabular_data: { status: "ok", records: [{ n: 1 }] } });
+	const client = await connect();
+
+	await client.callTool({ name: "hydradb_query", arguments: { query: "how many", collection: "statements" } });
+
+	assert.equal(bodies.length, 1);
+	assert.equal("include_table_sql" in (bodies[0] ?? {}), false);
+	assert.equal("table_limit" in (bodies[0] ?? {}), false);
+});
+
+test("include_table_sql is forwarded on a Markdown query", async (t) => {
+	const bodies = captureQueries(t, "## Table query\n\nQuery executed:\n```sql\nSELECT 1\n```\n");
+	const client = await connect();
+
+	const result = await client.callTool({
+		name: "hydradb_query",
+		arguments: { query: "q", collection: "statements", include_table_sql: true, response_format: "markdown" },
+	});
+
+	assert.equal(bodies[0]?.include_table_sql, true);
+	assert.equal(bodies[0]?.response_format, "markdown");
+	assert.match(JSON.stringify(result.content), /SELECT 1/);
+});
+
+test("a code fence inside the SQL cannot close the SQL block early", async (t) => {
+	const table = { status: "ok", sql: "SELECT '```' AS x", records: [] };
+	captureQueries(t, { chunks: [], tabular_data: table });
+	const client = await connect();
+
+	const result = await client.callTool({
+		name: "hydradb_query",
+		arguments: { query: "q", collection: "statements", include_table_sql: true },
+	});
+
+	const text = firstText(result);
+	assert.ok(text.includes("SELECT '' ' '' AS x"), text);
+	assert.equal(text.split("```").length, 3, text);
+});
+
+test("hydradb_query advertises the table options and bounds table_limit", async (t) => {
+	const bodies = captureQueries(t, { chunks: [] });
+	const client = await connect();
+	const { tools } = await client.listTools();
+	const props = tools.find((tool) => tool.name === "hydradb_query")?.inputSchema.properties ?? {};
+
+	const typed = z.object({ type: z.string() });
+
+	assert.equal(typed.parse(props.include_table_sql).type, "boolean");
+	assert.equal(typed.parse(props.table_limit).type, "integer");
+
+	for (const tableLimit of [0, 101, 2.5]) {
+		const result = await client.callTool({
+			name: "hydradb_query",
+			arguments: { query: "q", collection: "statements", table_limit: tableLimit },
+		});
+
+		assert.equal(result.isError, true, `table_limit ${tableLimit}`);
+	}
+
+	assert.equal(bodies.length, 0);
 });
 
 test("on the stdio server a DOCX can be ingested by path", async (t) => {
@@ -388,6 +513,124 @@ test("a title becomes the uploaded filename, keeping the extension", async (t) =
 		assert.equal(result.isError, false, result.text);
 		assert.equal(uploads.at(-1)?.files[0]?.name, expected);
 	}
+});
+
+// The per-document keys POST /context/ingest accepts in `document_metadata`.
+// Any other key fails the whole request with 400 INVALID_INPUT.
+const DOCUMENT_METADATA_KEYS = new Set([
+	"additional_metadata",
+	"document_metadata",
+	"evidence_kind",
+	"evidence_subject",
+	"file_id",
+	"id",
+	"infer",
+	"metadata",
+	"relations",
+	"source_id",
+]);
+
+/** One `document_metadata` entry: an optional id plus whatever else was sent. */
+const documentMetadata = z.array(z.object({ id: z.string().optional() }).passthrough());
+
+/** A fake API that refuses unknown `document_metadata` keys the way the real one does. */
+function strictUploads(t: { mock: { method: typeof import("node:test").mock.method } }): Upload[] {
+	const uploads: Upload[] = [];
+
+	t.mock.method(globalThis, "fetch", async (input: Request | string | URL, init?: RequestInit) => {
+		// SAFETY: `duplex` is a valid RequestInit key that Node's lib types omit.
+		const form = await new Request(String(input), { ...init, duplex: "half" } as RequestInit).formData();
+		const fields = new Map<string, string>();
+		const files: File[] = [];
+
+		for (const [name, value] of form) {
+			if (value instanceof Blob) {
+				if (name === "documents") files.push(value);
+			} else {
+				fields.set(name, value);
+			}
+		}
+
+		uploads.push({ fields, files });
+
+		const items = documentMetadata.parse(JSON.parse(fields.get("document_metadata") ?? "[]"));
+
+		const unknown = [...new Set(items.flatMap((item) => Object.keys(item)))]
+			.filter((key) => !DOCUMENT_METADATA_KEYS.has(key))
+			.sort();
+
+		if (unknown.length > 0) {
+			return new Response(
+				JSON.stringify({
+					success: false,
+					error: {
+						code: "INVALID_INPUT",
+						message: `Invalid document_metadata: unsupported key(s) [${unknown.join(" ")}]`,
+					},
+				}),
+				{ status: 400, headers: { "content-type": "application/json" } },
+			);
+		}
+
+		return new Response(
+			JSON.stringify({
+				success: true,
+				data: {
+					success: true,
+					message: "Upload completed; files are queued for asynchronous processing.",
+					results: files.map((file, index) => ({
+						id: items[index]?.id ?? `gen-${index + 1}`,
+						filename: file.name,
+						status: "queued",
+					})),
+					success_count: files.length,
+					failed_count: 0,
+				},
+			}),
+			{ status: 202, headers: { "content-type": "application/json" } },
+		);
+	});
+
+	return uploads;
+}
+
+// Text saved as knowledge is uploaded as a Markdown file. The API reads the
+// document's title from the filename and rejects a `title` key in
+// `document_metadata`, so the title must travel as the filename only.
+test("text saved as knowledge passes an API that rejects unknown document_metadata keys", async (t) => {
+	const uploads = strictUploads(t);
+	const client = await connect();
+
+	const titled = await ingest(client, {
+		kind: "knowledge",
+		text: "Harbor pilots board at the outer buoy.",
+		title: "Harbor pilot notes",
+		source_id: "harbor-notes",
+	});
+
+	assert.equal(titled.isError, false, titled.text);
+	assert.equal(uploads[0]?.files[0]?.name, "Harbor pilot notes.md");
+	assert.equal(await uploads[0]?.files[0]?.text(), "Harbor pilots board at the outer buoy.");
+	assert.deepEqual(JSON.parse(uploads[0]?.fields.get("document_metadata") ?? "null"), [{ id: "harbor-notes" }]);
+
+	const untitled = await ingest(client, { kind: "knowledge", text: "Tide tables are posted weekly." });
+
+	assert.equal(untitled.isError, false, untitled.text);
+	assert.equal(uploads[1]?.files[0]?.name, "Tide tables are posted weekly.md");
+	assert.deepEqual(JSON.parse(uploads[1]?.fields.get("document_metadata") ?? "null"), [{}]);
+
+	const batch = await ingest(client, {
+		kind: "knowledge",
+		items: [{ text: "First entry.", title: "First" }, { text: "Second entry.", title: "Second.md" }],
+	});
+
+	assert.equal(batch.isError, false, batch.text);
+	assert.deepEqual(uploads[2]?.files.map((file) => file.name), ["First.md", "Second.md"]);
+
+	// A batch gets generated ids; nothing but `id` may ride along with them.
+	const batchItems = documentMetadata.parse(JSON.parse(uploads[2]?.fields.get("document_metadata") ?? "[]"));
+
+	assert.deepEqual(batchItems.map((item) => Object.keys(item)), [["id"], ["id"]]);
 });
 
 test("a local file that changes while it is read is refused, never sent in part", async (t) => {
