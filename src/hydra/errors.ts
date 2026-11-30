@@ -66,6 +66,8 @@ const SECRET_PATTERNS: [RegExp, string][] = [
 	[/\bsk_[A-Za-z0-9]+_[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, "[redacted]"],
 	// OAuth access (`hmat_`) and refresh (`hmrt_`) tokens the dashboard issues.
 	[/\bhm[ar]t_[A-Za-z0-9_.~+=-]+/g, "[redacted]"],
+	// Graph database tokens, `hdbg_<credential_id>_<secret>`.
+	[/\bhdbg_[A-Za-z0-9_.~+=-]+/g, "[redacted]"],
 	[/\b(sk|hdb|key|tok)[-_][A-Za-z0-9_-]{16,}(?:\.[A-Za-z0-9_-]+)?/g, "[redacted]"],
 	[
 		/([?&](?:api[-_]?key|access[-_]?token|refresh[-_]?token|token|client[-_]?secret|secret)=)[^&\s"']+/gi,
@@ -197,6 +199,9 @@ function truncate(text: string): string {
  * `known` is the connection's own credential. It is scrubbed here, before the
  * body is cut to length: after the cut, a credential crossing the boundary
  * would survive as a prefix no exact match can find.
+ *
+ * `hint` is what the caller can do about this failure, written by the code that
+ * knows the endpoint (see ./graph-direct for the graph engine's).
  */
 export function responseError(
 	path: string,
@@ -204,9 +209,15 @@ export function responseError(
 	body: unknown,
 	known: readonly string[] = [],
 	headers?: Headers,
+	hint?: string,
 ): HydraWrapperError {
+	// The hint follows the body, so the server's own words come first and the
+	// advice on what to do about them second.
+	const detail = bodyToString(body, known);
+	const advice = hint ? `${/[.!?)]$/.test(detail) || detail === "" ? " " : ". "}${hint}` : "";
+
 	return new HydraWrapperError(
-		`Hydra DB ${path} → ${status}: ${bodyToString(body, known)}`,
+		`Hydra DB ${path} → ${status}: ${detail}${advice}`,
 		path,
 		{ status, body, headers },
 	);
