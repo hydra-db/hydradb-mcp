@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `hydradb_graph_query` connects straight to the graph engine with a graph
+  database token (ENG-5204). Set `HYDRADB_GRAPH_URL` and `HYDRADB_GRAPH_TOKEN`
+  (stdio), or send `X-HydraDB-Graph-Token` to a hosted server whose operator
+  set `HYDRADB_GRAPH_URL`. `HYDRADB_GRAPH_DATABASE` (or
+  `X-HydraDB-Graph-Database`) is the id of the connection's default database;
+  the token belongs to the workspace, and a per-call `database` can name
+  another of its graph databases by id. Rows keep the
+  shape the tool already returns, and results larger than `max_rows` page
+  with `cursor` and `query_id`. A 401, a 403, a write on a read-only token, a
+  syntax error, a timeout and an engine limit each say what to do next, and
+  nothing on this path is retried. The description says context graphs are
+  read-only, and `collection` picks one collection of a context database.
+  `HYDRADB_GRAPH_NAMESPACE`, `HYDRADB_GRAPH_ID` and `HYDRADB_GRAPH_CELL` are
+  for a self-hosted engine addressed with its operator token. Without a token,
+  the graph tools behave as before.
+- Graph database tokens (`hdbg_...`) are scrubbed from every error and log line.
+
 ## [1.9.3] - 2026-11-28
 
 ### Changed

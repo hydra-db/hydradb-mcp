@@ -8,6 +8,8 @@
  * canonical replacement.
  */
 
+import type { GraphDirectConfig } from "./hydra/graph-direct.js";
+
 export interface HydraDBConfig {
 	apiKey: string;
 	database: string;
@@ -57,6 +59,13 @@ export interface GraphConfig {
 	database: string;
 	/** Default graph collection. */
 	collection: string;
+	/**
+	 * A direct connection to the graph engine with a database token. When set,
+	 * `hydradb_graph_query` sends Cypher to the engine instead of `/byog/query`;
+	 * the other graph tools are unaffected. Absent means the `/byog` path, as
+	 * before.
+	 */
+	direct?: GraphDirectConfig;
 }
 
 const DEFAULT_GRAPH_COLLECTION = "default";
@@ -260,13 +269,105 @@ export function resolveGraphConfig(
 	env: EnvSource = process.env,
 	fallbackDatabase = "",
 ): GraphConfig {
-	return {
+	const direct = resolveGraphDirectConfig(env, env.HYDRADB_GRAPH_TOKEN);
+
+	const graph: GraphConfig = {
 		enabled: flag(env.HYDRADB_MCP_GRAPH_TOOLS, true),
 		// Not `readEnv` — these are new names with no legacy spelling to alias,
 		// and inventing a deprecated one would be noise.
 		database: env.HYDRADB_GRAPH_DATABASE?.trim() || fallbackDatabase,
 		collection: env.HYDRADB_GRAPH_COLLECTION?.trim() || DEFAULT_GRAPH_COLLECTION,
 	};
+
+	if (direct) graph.direct = direct;
+
+	return graph;
+}
+
+/** Hosts a token may be sent to over plain HTTP: this machine only. */
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * The direct graph connection, or undefined when no token is given.
+ *
+ * `token` is passed separately because it has two sources: the stdio server
+ * reads HYDRADB_GRAPH_TOKEN, and the hosted server takes it from the caller's
+ * request header and never from its own environment. Everything else here is
+ * deployment topology (where the engine is, which graph and cell) and belongs
+ * to whoever runs this process.
+ *
+ * A token with no endpoint, or an endpoint that is not https, is a
+ * configuration error, not a reason to fall back to `/byog`: the caller asked
+ * for the token's database, and quietly answering from another store would
+ * look like that database's data.
+ */
+export function resolveGraphDirectConfig(
+	env: EnvSource,
+	token: string | undefined,
+	/**
+	 * Scope from somewhere other than this process's environment (a hosted
+	 * request's headers). When given it REPLACES the environment's values, even
+	 * where it leaves one undefined: falling back would mix the operator's scope
+	 * into a caller's connection.
+	 */
+	scope?: { namespace?: string; database?: string; collection?: string },
+): GraphDirectConfig | undefined {
+	const secret = token?.trim();
+
+	if (!secret) return undefined;
+
+	const rawUrl = env.HYDRADB_GRAPH_URL?.trim();
+
+	if (!rawUrl) {
+		throw new Error(
+			"A graph database token was given but HYDRADB_GRAPH_URL is not set. Set it to the " +
+				"graph engine's HTTPS endpoint, or remove the token to use the API-key graph path.",
+		);
+	}
+
+	const url = httpUrl(rawUrl);
+
+	if (!url || (url.protocol === "http:" && !LOOPBACK_HOSTS.has(url.hostname))) {
+		throw new Error(
+			`HYDRADB_GRAPH_URL "${rawUrl}" must be an absolute https:// URL (plain http:// is ` +
+				"accepted only for localhost), so the token is never sent unencrypted.",
+		);
+	}
+
+	const fromEnv = (value: string | undefined) => value?.trim() || undefined;
+	const namespace = scope ? scope.namespace : fromEnv(env.HYDRADB_GRAPH_NAMESPACE);
+	const database = scope ? scope.database : fromEnv(env.HYDRADB_GRAPH_DATABASE);
+	const collection = scope ? scope.collection : fromEnv(env.HYDRADB_GRAPH_COLLECTION);
+	const graphId = env.HYDRADB_GRAPH_ID?.trim();
+	const cellId = env.HYDRADB_GRAPH_CELL?.trim();
+	const timeoutSeconds = positiveInt(env.HYDRADB_TIMEOUT_SECONDS);
+
+	// A database token reaches one database, and the engine's query path names
+	// it. Without the id the request would go to another path and be refused
+	// with a 403 that reads like a bad token.
+	if (/^hdbg_/.test(secret) && !database && !graphId) {
+		throw new Error(
+			"A graph database token was given without its database id. Set HYDRADB_GRAPH_DATABASE " +
+				"(or the X-HydraDB-Graph-Database header) to the id shown with the token, which " +
+				"starts with gdb_.",
+		);
+	}
+
+	const direct: GraphDirectConfig = { url: url.toString().replace(/\/+$/, ""), token: secret };
+
+	if (namespace) direct.namespace = namespace;
+
+	if (database) direct.database = database;
+
+	if (collection) direct.collection = collection;
+
+	if (graphId) direct.graphId = graphId;
+
+	if (cellId) direct.cellId = cellId;
+
+	if (timeoutSeconds != null) direct.timeoutSeconds = timeoutSeconds;
+
+	return direct;
 }
 
 /**

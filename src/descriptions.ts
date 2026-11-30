@@ -357,7 +357,15 @@ const GRAPH_PARAM = {
 	max_rows:
 		"Maximum rows to render in the response (default: 100). Caps what reaches the " +
 		"conversation, not what the query computes — to actually limit the work, put " +
-		"`LIMIT` in the Cypher.",
+		"`LIMIT` in the Cypher. On a direct connection this is also the page size: send " +
+		"the same value on every page of one result.",
+	cursor:
+		"Direct connections only. The `next_cursor` from the previous page, to read the next " +
+		"one. Send it with that page's `query_id` and the same query, params and max_rows. " +
+		"Each request with a cursor advances it, so request every page exactly once.",
+	query_id:
+		"Direct connections only. The `query_id` from the previous page, sent together with " +
+		"`cursor`.",
 	action:
 		'Which operation to perform: "create_database", "drop_collection", or ' +
 		'"drop_database". The two drops are irreversible.',
@@ -489,6 +497,10 @@ Do NOT use \`EXPLAIN\` or \`PROFILE\`: the newer engine refuses them, and the ol
 
 const GRAPH_SCOPE = `Queries run against exactly ONE collection — collections never see each other's data, so \`MATCH (n) RETURN count(n) AS c\` counts that collection's nodes and nothing else. \`database\` and \`collection\` default to the server's configured graph scope; pass them to target another.`;
 
+const GRAPH_DIRECT = `DIRECT CONNECTION: a server configured with a graph database token sends Cypher straight to the graph engine. The token belongs to the workspace: it reaches every graph database the workspace owns, with the permissions the token was issued with — the same token and permissions as a Bolt connection. \`database\` defaults to the connection's configured graph database; pass another graph database's id (it starts with gdb_) to query that one. A database set to read-only is only read, whatever the token allows. A result larger than \`max_rows\` comes back in pages: the response gives \`next_cursor\` and \`query_id\`, and you pass both, with the same query, params and max_rows, to read the next page.
+
+Context graphs are read-only. A token issued for a context database (the graph HydraDB builds from ingested knowledge) can only read: MATCH and RETURN work, and any write is refused with nothing changed. Do not retry a refused write with the same token.`;
+
 const GRAPH_QUERY_BODY = `Run Cypher against a HydraDB graph collection — reads and writes alike. This is the graph database product: property graphs you model and own end to end, entirely separate from the memory/knowledge corpora that ${TOOL_NAMES.QUERY} searches.
 
 Reads are what a graph is for — multi-hop traversal, variable-length paths, neighbourhood expansion, aggregation over relationships:
@@ -510,6 +522,8 @@ Large results are silently truncated server-side, so paginate anything that coul
 Collections auto-create on first write, so there is no create-collection call. A write with no RETURN succeeds with zero rows — that is success, not failure. Requests are capped at 256 KiB, so batch bulk loads (~500 rows per call is a good start).
 
 ${GRAPH_SCOPE}
+
+${GRAPH_DIRECT}
 
 ${CYPHER_DIALECT}`;
 
@@ -872,6 +886,8 @@ Confirm with the user before deleting a collection they did not name. Take the c
 			database: GRAPH_PARAM.database,
 			collection: GRAPH_PARAM.collection,
 			max_rows: GRAPH_PARAM.max_rows,
+			cursor: GRAPH_PARAM.cursor,
+			query_id: GRAPH_PARAM.query_id,
 		},
 	},
 
