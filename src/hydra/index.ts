@@ -51,6 +51,24 @@ export type {
 
 export { GraphResource } from "./graph.js";
 
+export {
+	DEFAULT_CELL_ID,
+	DEFAULT_GRAPH_ID,
+	GraphDirectResource,
+	MAX_ENGINE_PAGE_SIZE,
+	decodeCell,
+	directRequest,
+	engineHint,
+	namespaceSegment,
+} from "./graph-direct.js";
+
+export type {
+	DirectQueryPage,
+	DirectQueryParams,
+	DirectRequest,
+	GraphDirectConfig,
+} from "./graph-direct.js";
+
 export { ConnectorsResource } from "./connectors.js";
 
 export type {
