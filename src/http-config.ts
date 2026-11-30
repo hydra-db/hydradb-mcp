@@ -31,6 +31,7 @@ import {
 	positiveInt,
 	readEnv,
 	resolveGraphConfig,
+	resolveGraphDirectConfig,
 } from "./config.js";
 
 // --- Operator config (read once at startup) ---
@@ -159,6 +160,16 @@ export const HEADER_DATABASE = "x-hydradb-database";
 export const HEADER_COLLECTION = "x-hydradb-collection";
 export const HEADER_GRAPH_DATABASE = "x-hydradb-graph-database";
 export const HEADER_GRAPH_COLLECTION = "x-hydradb-graph-collection";
+
+/**
+ * A graph database token, for a direct connection to the graph engine. Only the
+ * token comes from the caller: the engine endpoint is the operator's
+ * HYDRADB_GRAPH_URL, for the same reason `baseUrl` is (see RequestCredentials).
+ */
+export const HEADER_GRAPH_TOKEN = "x-hydradb-graph-token";
+
+/** The graph namespace a direct connection's token belongs to, when the engine needs one named. */
+export const HEADER_GRAPH_NAMESPACE = "x-hydradb-graph-namespace";
 
 /** The request headers this resolver reads. Matches Node's `IncomingHttpHeaders`. */
 export type RequestHeaders = Record<string, string | string[] | undefined>;
@@ -329,6 +340,34 @@ export function resolveRequestCredentials(
 	const timeoutSeconds = positiveInt(env.HYDRADB_TIMEOUT_SECONDS);
 	const maxRetries = nonNegativeInt(env.HYDRADB_MAX_RETRIES);
 
+	let graph: GraphConfig;
+
+	try {
+		graph = resolveRequestGraphConfig(
+			// Same rule for the graph namespace: an OAuth connection's graph scope
+			// derives from the approved database, never from a header.
+			identity ? {} : headers,
+			env,
+			database,
+			callerAuthenticated,
+			identity,
+		);
+	} catch (err) {
+		return { ok: false, status: 400, message: err instanceof Error ? err.message : String(err) };
+	}
+
+	if (identity && headerValue(headers, HEADER_GRAPH_TOKEN)) {
+		// Refused rather than ignored: ignoring it would answer graph queries from
+		// the API-key graph path, which reads as the token's database but is not.
+		return {
+			ok: false,
+			status: 400,
+			message:
+				"The X-HydraDB-Graph-Token header is not accepted on an OAuth connection. " +
+				"Connect with an API key (Authorization: Bearer <api-key>) to use a graph database token.",
+		};
+	}
+
 	return {
 		ok: true,
 		credentials: {
@@ -342,15 +381,7 @@ export function resolveRequestCredentials(
 			...(baseUrl != null ? { baseUrl } : {}),
 			...(timeoutSeconds != null ? { timeoutSeconds } : {}),
 			...(maxRetries != null ? { maxRetries } : {}),
-			graph: resolveRequestGraphConfig(
-				// Same rule for the graph namespace: an OAuth connection's graph scope
-				// derives from the approved database, never from a header.
-				identity ? {} : headers,
-				env,
-				database,
-				callerAuthenticated,
-				identity,
-			),
+			graph,
 		},
 	};
 }
@@ -378,10 +409,14 @@ function resolveRequestGraphConfig(
 ): GraphConfig {
 	// For a caller-authenticated request the fallback database is the request's
 	// own, so `resolveGraphConfig`'s env default is deliberately not consulted.
-	const base = resolveGraphConfig(env, database);
+	const base = resolveGraphConfig(withoutGraphToken(env), database);
 	const defaultDatabase = callerAuthenticated ? database : base.database;
 	return {
 		enabled: base.enabled,
+		// Always present, even when undefined: `createHydraDBServer` spreads this
+		// over its own environment read, and a missing key would let the
+		// operator's HYDRADB_GRAPH_TOKEN answer a caller's request.
+		direct: resolveRequestGraphDirect(headers, env, callerAuthenticated, identity),
 		database: headerValue(headers, HEADER_GRAPH_DATABASE) ?? defaultDatabase,
 		// For an OAuth connection the graph collection defaults to the one the
 		// user approved, NOT the operator's `HYDRADB_GRAPH_COLLECTION`. On a
@@ -393,6 +428,43 @@ function resolveRequestGraphConfig(
 			headerValue(headers, HEADER_GRAPH_COLLECTION) ??
 			base.collection,
 	};
+}
+
+/** The environment without the operator's graph token, which a request never inherits by default. */
+function withoutGraphToken(env: EnvSource): EnvSource {
+	const { HYDRADB_GRAPH_TOKEN: _omitted, ...rest } = env;
+
+	return rest;
+}
+
+/**
+ * The direct graph connection for one request, under the same rule as the API
+ * key: a caller who authenticated with their own key takes the graph token and
+ * its namespace only from their own headers. The operator's
+ * HYDRADB_GRAPH_TOKEN answers only an unauthenticated request, the single-tenant
+ * self-host case. An OAuth connection has no direct connection until the server
+ * mints database tokens itself (ENG-5204 R-24).
+ */
+function resolveRequestGraphDirect(
+	headers: RequestHeaders,
+	env: EnvSource,
+	callerAuthenticated: boolean,
+	identity?: ResolvedIdentity,
+) {
+	if (identity) return undefined;
+
+	const token =
+		headerValue(headers, HEADER_GRAPH_TOKEN) ??
+		(callerAuthenticated ? undefined : env.HYDRADB_GRAPH_TOKEN);
+
+	const fromCaller = (name: string, envValue: string | undefined) =>
+		headerValue(headers, name) ?? (callerAuthenticated ? undefined : envValue?.trim() || undefined);
+
+	return resolveGraphDirectConfig(env, token, {
+		namespace: fromCaller(HEADER_GRAPH_NAMESPACE, env.HYDRADB_GRAPH_NAMESPACE),
+		database: fromCaller(HEADER_GRAPH_DATABASE, env.HYDRADB_GRAPH_DATABASE),
+		collection: fromCaller(HEADER_GRAPH_COLLECTION, env.HYDRADB_GRAPH_COLLECTION),
+	});
 }
 
 /**

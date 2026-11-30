@@ -243,6 +243,8 @@ export function createHttpApp(config: HttpServerConfig): Express {
 				"X-HydraDB-Collection",
 				"X-HydraDB-Graph-Database",
 				"X-HydraDB-Graph-Collection",
+				"X-HydraDB-Graph-Token",
+				"X-HydraDB-Graph-Namespace",
 			],
 		}),
 	);
