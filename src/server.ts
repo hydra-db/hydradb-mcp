@@ -18,9 +18,12 @@ import { decodeInline, type IngestFile, readLocal } from "./files.js";
 import { CONNECTOR_ID_HELP, DATABASE_PARAM, METADATA_FIELD_PARAMS, SERVER_INSTRUCTIONS, TOOL_DESCRIPTIONS } from "./descriptions.js";
 import {
 	DeadlineExceeded,
+	GraphDirectResource,
 	HydraDB,
 	HydraWrapperError,
+	MAX_ENGINE_PAGE_SIZE,
 	markDeadline,
+	scrub,
 	assertCollectionAllowed,
 	assertDatabaseAllowed,
 	hasEntries,
@@ -619,6 +622,20 @@ function collectionNamesOf(res: unknown): string[] | null {
 	return listed as string[];
 }
 
+/** Arguments of `hydradb_graph_query`. */
+type GraphCypherArgs = {
+	query: string;
+	params?: Record<string, unknown>;
+	database?: string;
+	collection?: string;
+	max_rows?: number;
+	cursor?: number;
+	query_id?: string;
+};
+
+/** How a direct connection's database is named when the configuration does not name it. */
+const DIRECT_DATABASE_LABEL = "the token's graph database";
+
 export function createHydraDBServer(
 	hydraOverride?: HydraDB,
 	/**
@@ -669,6 +686,19 @@ export function createHydraDBServer(
 	}
 
 	const connectorTools = new ConnectorTools(hydra, connectorConfig.dashboardUrl);
+
+	/**
+	 * The direct graph-engine connection, when a database token is configured.
+	 * Only `hydradb_graph_query` uses it; the other graph tools stay on `/byog`.
+	 */
+	const graphDirect = graphConfig.direct ? new GraphDirectResource(graphConfig.direct) : undefined;
+
+	/** Remove this connection's credentials, the API key and any graph token, from model-bound text. */
+	function redactSecrets(text: string): string {
+		const redacted = hydra.redact(text);
+
+		return graphDirect ? scrub(redacted, graphDirect.secrets) : redacted;
+	}
 
 	// --- Handlers (shared by canonical tools and their deprecated aliases) ---
 
@@ -3248,12 +3278,7 @@ export function createHydraDBServer(
 	 * in BYTES, not characters: the cap is on the encoded body, and non-ASCII
 	 * property values are where a "small enough" batch stops being one.
 	 */
-	function assertBodyFits(body: {
-		database: string;
-		collection: string;
-		query: string;
-		params?: Record<string, unknown>;
-	}): void {
+	function assertBodyFits(body: Record<string, unknown>): void {
 		let bytes: number;
 
 		try {
@@ -3290,15 +3315,19 @@ export function createHydraDBServer(
 	 * did, so the query goes out as written.
 	 */
 	async function runGraphCypher(
-		args: {
-			query: string;
-			params?: Record<string, unknown>;
-			database?: string;
-			collection?: string;
-			max_rows?: number;
-		},
+		args: GraphCypherArgs,
 		signal?: AbortSignal,
 	): Promise<ToolResult> {
+		if (graphDirect) return runGraphCypherDirect(graphDirect, args, signal);
+
+		if (args.cursor != null || args.query_id != null) {
+			throw new Error(
+				"`cursor` and `query_id` page through results on a direct graph connection (one " +
+				"configured with a graph database token). This connection has none: page with " +
+				"`ORDER BY ... SKIP $offset LIMIT $limit` in the Cypher instead.",
+			);
+		}
+
 		const scope = graphScope(args);
 
 		assertBodyFits({ ...scope, query: args.query, params: args.params });
@@ -3339,6 +3368,103 @@ export function createHydraDBServer(
 				rows: rows.slice(0, maxRows),
 				row_count: rows.length,
 			},
+		);
+	}
+
+	/**
+	 * `hydradb_graph_query` over a direct connection: the token decides the
+	 * database, the engine pages the result, and the rows come back in the same
+	 * shape the `/byog` path returns.
+	 */
+	async function runGraphCypherDirect(
+		direct: GraphDirectResource,
+		args: GraphCypherArgs,
+		signal?: AbortSignal,
+	): Promise<ToolResult> {
+		const bound = graphConfig.direct?.database;
+		const database = args.database?.trim();
+
+		// The token is bound to one database. A different name here would be
+		// ignored by the engine, so the answer would come from a database other
+		// than the one the caller named.
+		if (database && database !== bound) {
+			throw new Error(
+				`This graph connection reaches one database, the one its token was issued for` +
+				`${bound ? ` ("${bound}")` : ""}, so \`database\` cannot name "${database}". ` +
+				"Omit `database`, or connect with the token issued for that database. Nothing was sent.",
+			);
+		}
+
+		if ((args.cursor == null) !== (args.query_id == null)) {
+			throw new Error(
+				"Pass `cursor` and `query_id` together, both from the previous page's response. " +
+				"The engine refuses a cursor without the query it belongs to. Nothing was sent.",
+			);
+		}
+
+		const collection = args.collection?.trim() || undefined;
+
+		// The engine accepts any name without control characters (its namespace
+		// encoding is base64url of the bytes), so that is the only local rule.
+		// biome-ignore lint/suspicious/noControlCharactersInRegex: the rule is about control characters.
+		if (collection != null && /[\u0000-\u001f\u007f]/.test(collection)) {
+			throw new Error("Graph collection names cannot contain control characters. Nothing was sent.");
+		}
+
+		const maxRows = args.max_rows ?? 100;
+
+		const params = {
+			query: args.query,
+			params: args.params,
+			collection,
+			// The page IS the render cap, so a page is never fetched and then cut.
+			pageSize: Math.min(maxRows, MAX_ENGINE_PAGE_SIZE),
+			cursor: args.cursor,
+			queryId: args.query_id,
+		};
+
+		assertBodyFits(direct.request(params).body);
+
+		const label = bound ?? DIRECT_DATABASE_LABEL;
+		const scopeCollection = collection ?? graphConfig.direct?.collection;
+		const where = scopeCollection ? `${label}/${scopeCollection}` : label;
+
+		logger.debug(`${TOOL_NAMES.GRAPH_QUERY}: direct ${where}${args.cursor != null ? " (next page)" : ""}`);
+
+		const page = await direct.query(params, { signal });
+
+		const result = {
+			database: label,
+			columns: page.columns,
+			rows: page.rows,
+			row_count: page.rows.length,
+			query_id: page.queryId,
+			next_cursor: page.nextCursor,
+		};
+
+		const structured = scopeCollection ? { ...result, collection: scopeCollection } : result;
+
+		if (page.rows.length === 0 && page.nextCursor == null) {
+			return structuredResult(
+				`The query ran against ${where} and returned 0 rows. For a read that means nothing ` +
+				"matched; for a write with no RETURN clause it is the expected result and the write " +
+				"has been applied — do not re-run it to check.",
+				structured,
+			);
+		}
+
+		const more =
+			page.nextCursor != null
+				? `\n\n[More rows remain. For the next page, call ${TOOL_NAMES.GRAPH_QUERY} again with the ` +
+					`same query, params and max_rows, plus cursor: ${page.nextCursor} and query_id: ` +
+					`"${page.queryId}". Request each page once: every request with a cursor advances it, ` +
+					"so repeating one skips a page.]"
+				: "";
+
+		return structuredResult(
+			`${page.rows.length} row(s) from ${where}${args.cursor != null ? " (continued)" : ""}:\n\n` +
+			`${renderRows(page.rows, { maxRows })}${more}`,
+			structured,
 		);
 	}
 
@@ -3601,7 +3727,7 @@ export function createHydraDBServer(
 		} catch (err) {
 			// A new error, not the caught one: some errors (ZodError) define
 			// `message` as a getter, and assigning to it throws over the real one.
-			throw new Error(hydra.redact(err instanceof Error ? err.message : String(err)));
+			throw new Error(redactSecrets(err instanceof Error ? err.message : String(err)));
 		}
 
 		if (!result.isError) return result;
@@ -3612,7 +3738,7 @@ export function createHydraDBServer(
 			const redactValue = (value: JsonValue): JsonValue => {
 				const text = z.string().safeParse(value);
 
-				if (text.success) return hydra.redact(text.data);
+				if (text.success) return redactSecrets(text.data);
 
 				if (Array.isArray(value)) return value.map(redactValue);
 
@@ -3644,7 +3770,7 @@ export function createHydraDBServer(
 
 		const redacted: ToolResult = {
 			...result,
-			content: result.content.map((part) => ({ ...part, text: hydra.redact(part.text) })),
+			content: result.content.map((part) => ({ ...part, text: redactSecrets(part.text) })),
 		};
 
 		if (result.structuredContent != null) {
@@ -4597,6 +4723,18 @@ export function createHydraDBServer(
 			.max(1000)
 			.optional()
 			.describe(TOOL_DESCRIPTIONS[TOOL_NAMES.GRAPH_QUERY].params.max_rows),
+		cursor: z
+			.number()
+			.int()
+			.min(0)
+			.optional()
+			.describe(TOOL_DESCRIPTIONS[TOOL_NAMES.GRAPH_QUERY].params.cursor),
+		query_id: z
+			.string()
+			.min(1)
+			.max(256)
+			.optional()
+			.describe(TOOL_DESCRIPTIONS[TOOL_NAMES.GRAPH_QUERY].params.query_id),
 	};
 
 	const graphCollectionsSchema = {
@@ -4622,9 +4760,14 @@ export function createHydraDBServer(
 
 	const graphRowsOutputSchema = {
 		database: z.string(),
-		collection: z.string(),
+		// Absent on a direct connection to a database without collections.
+		collection: z.string().optional(),
 		rows: z.array(z.record(z.unknown())),
 		row_count: z.number(),
+		// Direct connections only: the result's columns in order, and paging.
+		columns: z.array(z.string()).optional(),
+		query_id: z.string().optional(),
+		next_cursor: z.number().nullable().optional(),
 	};
 
 	// The MCP spec defaults `destructiveHint` to TRUE for any non-readonly tool,
