@@ -13,7 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   database token (ENG-5204). Set `HYDRADB_GRAPH_URL` and `HYDRADB_GRAPH_TOKEN`
   (stdio), or send `X-HydraDB-Graph-Token` to a hosted server whose operator
   set `HYDRADB_GRAPH_URL`. `HYDRADB_GRAPH_DATABASE` (or
-  `X-HydraDB-Graph-Database`) is the id of the database the token reaches. Rows keep the
+  `X-HydraDB-Graph-Database`) is the id of the connection's default database;
+  the token belongs to the workspace, and a per-call `database` can name
+  another of its graph databases by id. Rows keep the
   shape the tool already returns, and results larger than `max_rows` page
   with `cursor` and `query_id`. A 401, a 403, a write on a read-only token, a
   syntax error, a timeout and an engine limit each say what to do next, and

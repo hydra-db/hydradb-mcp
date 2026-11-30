@@ -258,3 +258,64 @@ test("a context database: what ingestion wrote is readable per collection, and o
 
 	await client.close();
 });
+
+test("a workspace token: one token for every graph database the workspace owns", { skip: !enabled }, async (t) => {
+	t.after(closeAll);
+
+	const workspace = `ws ${suffix}`;
+	const tokens = `/admin/v1/workspaces/${encodeURIComponent(workspace)}/credentials`;
+
+	const create = (name: string, access_mode: string, workspace_id: string, extra: Record<string, unknown> = {}) =>
+		admin<{ id: string }>("POST", "/admin/v1/databases", { name, access_mode, workspace_id, ...extra });
+
+	const movies = await create(`movies ${suffix}`, "read_write", workspace);
+	const frozen = await create(`frozen ${suffix}`, "read_only", workspace);
+	const theirs = await create(`theirs ${suffix}`, "read_write", `other ${suffix}`);
+
+	const tenant = `ws-tenant-${suffix}`;
+	await ingest(tenant, "support", "CREATE (:Entity {id: 1, name: 'Onboarding guide'})");
+	const kb = await create(`kb ${suffix}`, "read_only", workspace, { context: { tenant_id: tenant } });
+
+	const { token, credential_id } = await admin<{ token: string; credential_id: string }>("POST", tokens, {
+		access: "read_write",
+		home_database: movies.id,
+	});
+
+	// One server, configured with the workspace token and its home database.
+	const client = await connect(movies.id, token);
+
+	const written = await cypher(client, { query: "CREATE (:Movie {id: 1, title: 'Arrival'})" });
+	assert.equal(written.isError, undefined, textOf(written));
+
+	const home = await cypher(client, { query: "MATCH (m:Movie) RETURN m.title AS title" });
+	assert.deepEqual(home.structuredContent?.rows, [{ title: "Arrival" }]);
+	assert.equal(home.structuredContent?.database, movies.id);
+
+	// The same token on another database of the workspace, named per call.
+	const empty = await cypher(client, { query: "MATCH (m:Movie) RETURN count(m) AS movies", database: frozen.id });
+	assert.deepEqual(empty.structuredContent?.rows, [{ movies: 0 }]);
+	assert.equal(empty.structuredContent?.database, frozen.id);
+
+	const refused = await cypher(client, { query: "CREATE (:Movie {id: 2, title: 'No'})", database: frozen.id });
+	assert.equal(refused.isError, true);
+	assert.match(textOf(refused), /read-only/);
+
+	// And on the workspace's context database, per collection, read-only.
+	const context = await cypher(client, { query: "MATCH (e:Entity) RETURN e.name AS name", database: kb.id, collection: "support" });
+	assert.deepEqual(context.structuredContent?.rows, [{ name: "Onboarding guide" }]);
+
+	const contextWrite = await cypher(client, { query: "CREATE (:Entity {id: 9})", database: kb.id, collection: "support" });
+	assert.equal(contextWrite.isError, true);
+
+	// Another workspace's database is refused by the engine.
+	const foreign = await cypher(client, { query: "MATCH (n) RETURN count(n) AS c", database: theirs.id });
+	assert.equal(foreign.isError, true);
+	assert.match(textOf(foreign), /403/);
+	assert.doesNotMatch(textOf(foreign), /hdbg_[a-z2-7]{16}_/, "the token is never echoed");
+
+	await admin("DELETE", `${tokens}/${credential_id}`);
+
+	const revoked = await cypher(client, { query: "MATCH (m:Movie) RETURN count(m) AS movies" });
+	assert.equal(revoked.isError, true);
+	assert.match(textOf(revoked), /401/);
+});

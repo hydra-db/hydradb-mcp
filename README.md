@@ -157,7 +157,7 @@ HYDRADB_GRAPH_TOKEN=hdbg_...
 HYDRADB_GRAPH_DATABASE=gdb_...
 ```
 
-- The token reaches one database, and `HYDRADB_GRAPH_DATABASE` is its id (`gdb_...`, shown with the token). A per-call `database` can only name that database. A database token without the id stops the server at startup.
+- The token belongs to the workspace and reaches every graph database the workspace owns. `HYDRADB_GRAPH_DATABASE` is the id (`gdb_...`) of the one this connection uses by default; a per-call `database` can name another by id. A database set to read-only is only read, whatever the token allows. A token without a database id stops the server at startup.
 - Rows come back in the same shape as above. A result larger than `max_rows` comes back in pages: the response gives `next_cursor` and `query_id`, and the next call passes both with the same query, params and `max_rows`. Request each page once: every request with a cursor advances it.
 - Context graphs are read-only. A token issued for a context database reads with `MATCH` and `RETURN`; any write is refused and nothing changes. `collection` picks one collection of the context database.
 - A refused token (401), a request outside the token's database or a write on a read-only token (403), a syntax error, a timeout and an engine limit each come back with what to do next. Nothing on this path is retried.

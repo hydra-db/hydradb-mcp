@@ -291,16 +291,31 @@ test("a collection name a header cannot carry is refused before the network", as
 	await client.close();
 });
 
-test("a database other than the token's is refused before the network", async () => {
-	const { client } = await connect({ database: "acme-graph" });
+test("a call may name another graph database of the workspace by id, and nothing else", async () => {
+	const { client } = await connect({ database: "gdb_aaaaaaaaaaaaaaaaaaaa" });
 
-	const named = await cypher(client, { query: "MATCH (n) RETURN n.id AS id", database: "acme-graph" });
-	assert.equal(named.isError, undefined, "naming the token's own database is fine");
+	await cypher(client, { query: "MATCH (n) RETURN n.id AS id" });
+	assert.equal(seen[0]!.url, "/v1/graphs/gdb_aaaaaaaaaaaaaaaaaaaa/query", "no name is the connection's database");
 
-	const other = await cypher(client, { query: "MATCH (n) RETURN n.id AS id", database: "other" });
-	assert.equal(other.isError, true);
-	assert.match(textOf(other), /one database, the one its token was issued for \("acme-graph"\)/);
-	assert.equal(seen.length, 1, "only the first call reached the engine");
+	const other = await cypher(client, { query: "MATCH (n) RETURN n.id AS id", database: "gdb_bbbbbbbbbbbbbbbbbbbb" });
+	assert.equal(other.isError, undefined);
+	assert.equal(seen[1]!.url, "/v1/graphs/gdb_bbbbbbbbbbbbbbbbbbbb/query", "a workspace token reaches a database named by id");
+	assert.equal(other.structuredContent?.database, "gdb_bbbbbbbbbbbbbbbbbbbb");
+
+	// A name that is not an id could only address something other than a database.
+	const named = await cypher(client, { query: "MATCH (n) RETURN n.id AS id", database: "../admin" });
+	assert.equal(named.isError, true);
+	assert.match(textOf(named), /is a graph database id \(it starts with gdb_\)/);
+	assert.equal(seen.length, 2, "the refused call never reached the engine");
+
+	// The engine, not this server, decides whether the token reaches the database.
+	reply = () => ({
+		status: 403,
+		body: { error: { code: "permission_denied", message: "database credential cannot access the requested scope" } },
+	});
+	const denied = await cypher(client, { query: "MATCH (n) RETURN n.id AS id", database: "gdb_cccccccccccccccccccc" });
+	assert.equal(denied.isError, true);
+	assert.match(textOf(denied), /403/);
 
 	await client.close();
 });

@@ -3384,16 +3384,19 @@ export function createHydraDBServer(
 		const bound = graphConfig.direct?.database;
 		const database = args.database?.trim();
 
-		// The token is bound to one database. A different name here would be
-		// ignored by the engine, so the answer would come from a database other
-		// than the one the caller named.
-		if (database && database !== bound) {
+		// A workspace token reaches every graph database in its workspace, so a
+		// call may name one by id. The engine decides whether the token reaches
+		// it; anything that is not an id could only be sent somewhere else.
+		if (database && database !== bound && !/^gdb_[a-z2-7]{20}$/.test(database)) {
 			throw new Error(
-				`This graph connection reaches one database, the one its token was issued for` +
-				`${bound ? ` ("${bound}")` : ""}, so \`database\` cannot name "${database}". ` +
-				"Omit `database`, or connect with the token issued for that database. Nothing was sent.",
+				`On this graph connection \`database\` is a graph database id (it starts with gdb_), ` +
+				`not "${database}". Omit it to use the connection's database` +
+				`${bound ? ` ("${bound}")` : ""}, or pass the id of another graph database in the ` +
+				"workspace. Nothing was sent.",
 			);
 		}
+
+		const target = database || bound;
 
 		if ((args.cursor == null) !== (args.query_id == null)) {
 			throw new Error(
@@ -3416,6 +3419,9 @@ export function createHydraDBServer(
 		const params = {
 			query: args.query,
 			params: args.params,
+			// Only a database the call names itself: the connection's own is
+			// already what the configured path addresses.
+			database: database && database !== bound ? database : undefined,
 			collection,
 			// The page IS the render cap, so a page is never fetched and then cut.
 			pageSize: Math.min(maxRows, MAX_ENGINE_PAGE_SIZE),
@@ -3425,7 +3431,7 @@ export function createHydraDBServer(
 
 		assertBodyFits(direct.request(params).body);
 
-		const label = bound ?? DIRECT_DATABASE_LABEL;
+		const label = target ?? DIRECT_DATABASE_LABEL;
 		const scopeCollection = collection ?? graphConfig.direct?.collection;
 		const where = scopeCollection ? `${label}/${scopeCollection}` : label;
 

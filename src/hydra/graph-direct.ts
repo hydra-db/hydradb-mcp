@@ -18,6 +18,10 @@
  * are decoded here into the row objects the `/byog` path returns, so the tool
  * above renders both the same way.
  *
+ * The token belongs to a workspace: it reaches every graph database the
+ * workspace owns, each with the lower of the token's access and the
+ * database's own. The path names the database for each request.
+ *
  * Two engine properties shape the transport:
  *
  *   - A page fetch consumes the server-held cursor: sending it twice skips a
@@ -77,7 +81,13 @@ const QUERY_PATH = "/v1/graphs/{graph_id}/query";
 export interface DirectQueryParams {
 	query: string;
 	params?: Record<string, unknown>;
-	/** Collection for this call; the namespace gains it as a child segment. */
+	/**
+	 * Graph database id for this call, when it is not the connection's own. A
+	 * workspace token reaches each database of its workspace; the engine
+	 * refuses one the token does not reach.
+	 */
+	database?: string;
+	/** Collection for this call. */
 	collection?: string;
 	/** Rows in this page. Must be sent identically on every page of one scan. */
 	pageSize: number;
@@ -118,7 +128,7 @@ export function namespaceSegment(name: string): string {
  * the engine picks itself) is a change to this function alone.
  */
 export function directRequest(config: GraphDirectConfig, params: DirectQueryParams): DirectRequest {
-	const graphId = config.graphId ?? config.database ?? DEFAULT_GRAPH_ID;
+	const graphId = params.database ?? config.graphId ?? config.database ?? DEFAULT_GRAPH_ID;
 	const base = config.url.replace(/\/+$/, "");
 	const url = `${base}/v1/graphs/${encodeURIComponent(graphId)}/query`;
 
