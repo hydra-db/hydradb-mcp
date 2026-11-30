@@ -154,16 +154,17 @@ A graph database token (`hdbg_...`) is bound to one database and carries the sam
 ```
 HYDRADB_GRAPH_URL=https://<graph endpoint>
 HYDRADB_GRAPH_TOKEN=hdbg_...
+HYDRADB_GRAPH_DATABASE=gdb_...
 ```
 
-- The token decides the database. A per-call `database` can only name it (`HYDRADB_GRAPH_DATABASE` gives it a name to report and check against).
+- The token reaches one database, and `HYDRADB_GRAPH_DATABASE` is its id (`gdb_...`, shown with the token). A per-call `database` can only name that database. A database token without the id stops the server at startup.
 - Rows come back in the same shape as above. A result larger than `max_rows` comes back in pages: the response gives `next_cursor` and `query_id`, and the next call passes both with the same query, params and `max_rows`. Request each page once: every request with a cursor advances it.
-- Context graphs are read-only. A token issued for a context database reads with `MATCH` and `RETURN`; any write is refused and nothing changes.
+- Context graphs are read-only. A token issued for a context database reads with `MATCH` and `RETURN`; any write is refused and nothing changes. `collection` picks one collection of the context database.
 - A refused token (401), a request outside the token's database or a write on a read-only token (403), a syntax error, a timeout and an engine limit each come back with what to do next. Nothing on this path is retried.
 - `hydradb_graph_collections` and `hydradb_graph_admin` keep using the API key.
 - `HYDRADB_GRAPH_URL` must be `https://` (plain `http://` only for `localhost`). A token with no URL stops the server at startup.
 
-For an engine that still addresses requests by namespace, graph and cell, set `HYDRADB_GRAPH_NAMESPACE`, `HYDRADB_GRAPH_ID` (default `default`) and `HYDRADB_GRAPH_CELL` (default `cell-0`). With a namespace set, a `collection` becomes a child segment of it, encoded as the engine encodes collection names.
+A self-hosted engine addressed with its own operator token takes `HYDRADB_GRAPH_NAMESPACE`, `HYDRADB_GRAPH_ID` (default `default`) and `HYDRADB_GRAPH_CELL` (default `cell-0`). With a namespace set, a `collection` becomes a child segment of it, encoded as the engine encodes collection names.
 
 ### Deprecated aliases
 
@@ -570,8 +571,8 @@ Checks whether ingested sources have finished indexing.
 | `HYDRADB_MCP_GRAPH_TOOLS` | Register the graph tools (`0` withholds them) | *on* |
 | `HYDRADB_GRAPH_URL` | Graph engine endpoint for a direct connection (see "Direct connection with a graph database token") | *none* |
 | `HYDRADB_GRAPH_TOKEN` | Graph database token for a direct connection | *none* — unset means the API-key graph path |
-| `HYDRADB_GRAPH_NAMESPACE` | Namespace path the engine expects, when it needs one named | *none* |
-| `HYDRADB_GRAPH_ID` | Graph id in the engine's query path | `default` |
+| `HYDRADB_GRAPH_NAMESPACE` | Namespace path, for a self-hosted engine addressed with its operator token | *none* |
+| `HYDRADB_GRAPH_ID` | Overrides the id in the engine's query path | `HYDRADB_GRAPH_DATABASE` on a direct connection, else `default` |
 | `HYDRADB_GRAPH_CELL` | Engine cell the database lives in | `cell-0` |
 | `HYDRADB_MCP_CONNECTOR_TOOLS` | Register the connector tools (`0` withholds them) | *on* |
 | `HYDRADB_OAUTH_ISSUER` | Authorization server and connector-completion dashboard origin | `https://app.hydradb.com` for connector links |

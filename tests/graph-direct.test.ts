@@ -263,13 +263,29 @@ test("a collection becomes a child of the configured namespace, encoded as the e
 	await client.close();
 });
 
-test("a collection with no namespace to put it under is refused before the network", async () => {
-	const { client } = await connect();
+test("with a database token the database id is the path and a collection is a header", async () => {
+	const { client } = await connect({ database: "gdb_aaaaaaaaaaaaaaaaaaaa" });
 
-	const result = await cypher(client, { query: "MATCH (n) RETURN n.id AS id", collection: "people" });
+	await cypher(client, { query: "MATCH (n) RETURN n.id AS id", collection: "people" });
+
+	assert.equal(seen[0]!.url, "/v1/graphs/gdb_aaaaaaaaaaaaaaaaaaaa/query");
+	assert.equal(seen[0]!.headers["x-graph-collection"], "people");
+	assert.equal(seen[0]!.headers["x-graph-namespace"], undefined, "the token implies the namespace");
+
+	await cypher(client, { query: "MATCH (n) RETURN n.id AS id" });
+
+	assert.equal(seen[1]!.headers["x-graph-collection"], undefined);
+
+	await client.close();
+});
+
+test("a collection name a header cannot carry is refused before the network", async () => {
+	const { client } = await connect({ database: "gdb_aaaaaaaaaaaaaaaaaaaa" });
+
+	const result = await cypher(client, { query: "MATCH (n) RETURN n.id AS id", collection: "café" });
 
 	assert.equal(result.isError, true);
-	assert.match(textOf(result), /no graph namespace is configured/);
+	assert.match(textOf(result), /printable ASCII/);
 	assert.equal(seen.length, 0);
 
 	await client.close();
@@ -584,8 +600,21 @@ test("stdio: a token needs an endpoint, and the endpoint must be https off this 
 		/must be an absolute https:\/\/ URL/,
 	);
 
-	const local = resolveGraphDirectConfig({ HYDRADB_GRAPH_URL: "http://127.0.0.1:8443/" }, TOKEN);
+	assert.throws(
+		() => resolveGraphDirectConfig({ HYDRADB_GRAPH_URL: "http://127.0.0.1:8443/" }, TOKEN),
+		/without its database id/,
+	);
+
+	const local = resolveGraphDirectConfig(
+		{ HYDRADB_GRAPH_URL: "http://127.0.0.1:8443/", HYDRADB_GRAPH_DATABASE: "gdb_aaaaaaaaaaaaaaaaaaaa" },
+		TOKEN,
+	);
 	assert.equal(local?.url, "http://127.0.0.1:8443");
+	assert.equal(local?.database, "gdb_aaaaaaaaaaaaaaaaaaaa");
+
+	// A token that is not a database token (a self-hosted engine's own) names no database.
+	const selfHosted = resolveGraphDirectConfig({ HYDRADB_GRAPH_URL: "http://127.0.0.1:8443/" }, "operator-token");
+	assert.equal(selfHosted?.database, undefined);
 
 	const full = resolveGraphDirectConfig(
 		{
@@ -613,6 +642,7 @@ test("hosted: a caller's graph token comes from their header, never the operator
 		HYDRADB_GRAPH_URL: "https://graph.example.com",
 		HYDRADB_GRAPH_TOKEN: "hdbg_operator_operatorsecretoperatorsecret",
 		HYDRADB_GRAPH_NAMESPACE: "default/b3BlcmF0b3I",
+		HYDRADB_GRAPH_DATABASE: "gdb_operatoroperatorxxxx",
 		HYDRADB_API_KEY: "sk_live_op.opsecret",
 		HYDRADB_DATABASE: "operator-db",
 	};
@@ -631,11 +661,13 @@ test("hosted: a caller's graph token comes from their header, never the operator
 			authorization: "Bearer sk_live_caller.callersecret",
 			"x-hydradb-database": "caller-db",
 			"x-hydradb-graph-token": TOKEN,
+			"x-hydradb-graph-database": "gdb_aaaaaaaaaaaaaaaaaaaa",
 		},
 		env,
 	);
 
 	assert.ok(withToken.ok);
+	assert.equal(withToken.credentials.graph.direct?.database, "gdb_aaaaaaaaaaaaaaaaaaaa");
 	assert.equal(withToken.credentials.graph.direct?.token, TOKEN);
 	assert.equal(withToken.credentials.graph.direct?.url, "https://graph.example.com");
 	assert.equal(

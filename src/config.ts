@@ -342,6 +342,17 @@ export function resolveGraphDirectConfig(
 	const cellId = env.HYDRADB_GRAPH_CELL?.trim();
 	const timeoutSeconds = positiveInt(env.HYDRADB_TIMEOUT_SECONDS);
 
+	// A database token reaches one database, and the engine's query path names
+	// it. Without the id the request would go to another path and be refused
+	// with a 403 that reads like a bad token.
+	if (/^hdbg_/.test(secret) && !database && !graphId) {
+		throw new Error(
+			"A graph database token was given without its database id. Set HYDRADB_GRAPH_DATABASE " +
+				"(or the X-HydraDB-Graph-Database header) to the id shown with the token, which " +
+				"starts with gdb_.",
+		);
+	}
+
 	const direct: GraphDirectConfig = { url: url.toString().replace(/\/+$/, ""), token: secret };
 
 	if (namespace) direct.namespace = namespace;

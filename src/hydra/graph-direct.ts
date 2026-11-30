@@ -7,9 +7,9 @@
  * bound to exactly one graph database. It is the ONLY place that knows how the
  * engine addresses a request, so a change to that contract lands here:
  *
- *   POST {url}/v1/graphs/{graph_id}/query
+ *   POST {url}/v1/graphs/{database_id}/query
  *   Authorization: Bearer <database token>
- *   x-graph-namespace: <namespace path>          (only when one is configured)
+ *   x-graph-collection: <collection>             (a context database's collection)
  *   {"cell_id": ..., "query": ..., "parameters": {...},
  *    "page_size": n, "cursor": c, "query_id": q}
  *
@@ -42,19 +42,20 @@ export interface GraphDirectConfig {
 	/** The database token, `hdbg_<credential_id>_<secret>`. Never logged or echoed. */
 	token: string;
 	/**
-	 * Name of the database the token is bound to, for display and for checking a
-	 * per-call `database`. The engine does not need it: the token implies it.
+	 * Id of the database the token is bound to (`gdb_...`). It is the path
+	 * segment of the query endpoint, the name results are reported under, and
+	 * what a per-call `database` is checked against.
 	 */
 	database?: string;
 	/** Collection within the database, when the database has them (context databases). */
 	collection?: string;
 	/**
-	 * Namespace path sent as `x-graph-namespace`. Omitted when unset, which is
-	 * what a database token is meant to allow. Today's engine still needs it
-	 * when a fleet serves more than one namespace.
+	 * Namespace path sent as `x-graph-namespace`. A database token needs none:
+	 * the engine derives the namespace from the token. It is for a self-hosted
+	 * engine addressed with its operator token.
 	 */
 	namespace?: string;
-	/** Path segment `{graph_id}`. Default `default`. */
+	/** Path segment override. Default: `database`, else `default`. */
 	graphId?: string;
 	/** Body field `cell_id`, mandatory on every engine request. Default `cell-0`. */
 	cellId?: string;
@@ -117,7 +118,7 @@ export function namespaceSegment(name: string): string {
  * the engine picks itself) is a change to this function alone.
  */
 export function directRequest(config: GraphDirectConfig, params: DirectQueryParams): DirectRequest {
-	const graphId = config.graphId ?? DEFAULT_GRAPH_ID;
+	const graphId = config.graphId ?? config.database ?? DEFAULT_GRAPH_ID;
 	const base = config.url.replace(/\/+$/, "");
 	const url = `${base}/v1/graphs/${encodeURIComponent(graphId)}/query`;
 
@@ -131,17 +132,23 @@ export function directRequest(config: GraphDirectConfig, params: DirectQueryPara
 	const collection = params.collection ?? config.collection;
 
 	if (collection != null) {
-		if (!config.namespace) {
-			// With no namespace there is nothing to put the collection under, and
-			// dropping it would run the query against the whole database instead.
-			throw new Error(
-				`Collection "${collection}" cannot be addressed on this direct connection: no graph ` +
-					"namespace is configured. Set HYDRADB_GRAPH_NAMESPACE (or the X-HydraDB-Graph-Namespace " +
-					"header) to the database's namespace, or omit `collection`.",
-			);
-		}
+		if (config.namespace) {
+			// Operator addressing: the collection is a child namespace segment.
+			headers["x-graph-namespace"] = `${config.namespace.replace(/\/+$/, "")}/${namespaceSegment(collection)}`;
+		} else {
+			// A database token: the engine resolves the collection under the
+			// token's database, and refuses one the token does not reach. A
+			// header carries printable ASCII only, and sending other bytes would
+			// name a different collection than the caller wrote.
+			if (!/^[\x20-\x7e]+$/.test(collection)) {
+				throw new Error(
+					`Collection "${collection}" cannot be sent on this direct connection: collection names ` +
+						"here are limited to printable ASCII. Nothing was sent.",
+				);
+			}
 
-		headers["x-graph-namespace"] = `${config.namespace.replace(/\/+$/, "")}/${namespaceSegment(collection)}`;
+			headers["x-graph-collection"] = collection;
+		}
 	} else if (config.namespace) {
 		headers["x-graph-namespace"] = config.namespace;
 	}
