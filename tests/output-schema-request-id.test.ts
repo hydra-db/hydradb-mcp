@@ -16,7 +16,9 @@ function dataFor(method: string, path: string) {
 
 	if (path === "/context/ingest") return { success: true, success_count: 1, failed_count: 0, results: [{ source_id: "ctx-1", status: "queued" }] };
 
-	if (path.endsWith("/collections")) return { database: "db", collections: ["notes"] };
+	if (path.endsWith("/collections")) return method === "DELETE"
+		? { database: "db", collection: "notes", status: "deleted" }
+		: { database: "db", collections: ["notes"] };
 
 	if (path.startsWith("/byog/query")) return [{ n: 1 }];
 
@@ -24,7 +26,7 @@ function dataFor(method: string, path: string) {
 
 	if (method === "PATCH") return { id: "s1", updated: true, additional_metadata_keys: ["k"] };
 
-	if (method === "DELETE") return { success: true, deleted: true };
+	if (method === "DELETE") return { success: true, deleted_count: 1 };
 
 	return { success: true };
 }

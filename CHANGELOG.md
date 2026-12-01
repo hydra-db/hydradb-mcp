@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Queries send canonical `query_explicit_relations` and
   `additional_graph_context`, retaining all previous aliases and explicit false
   or empty-string values. Each value is sent once, under its new name only, so
-  a backend without the rename (hydradb-application #3665) ignores both
+  a backend without the rename (hydradb-application #3711) ignores both
   settings. Full structured results remain opt-in.
 - Backend warnings, request ids and effective scope survive SDK and raw
   transports. Human and structured notices are bounded and credential-redacted.
@@ -32,6 +32,106 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   memory's flag, as before. Knowledge text, files, knowledge items, app
   knowledge and unified context items have no field for it, so there it is
   accepted without a notice and the request is the one sent without it.
+
+## [1.9.3] - 2026-11-28
+
+### Changed
+
+- The `hydradb_graph_query` description and the README "Supported Cypher"
+  section say that graph collections run on one of two engines while HydraDB
+  moves them to the newer one, and list the Cypher both answer alike, as probed
+  on production and staging. Nodes carry an integer `id` and go in through
+  `UNWIND $rows AS row MERGE (n {id: row.id}) SET n:Label, ...`. Edges carry an
+  integer `id` and go in through
+  `UNWIND $edges AS e MATCH (a:Label {id: e.src}) MATCH (b:Label {id: e.dst}) MERGE (a)-[r:TYPE {id: e.id}]->(b)`;
+  both batches are safe to re-run. `SET`, `REMOVE`, `DETACH DELETE` and typed
+  edge `DELETE` work on matched items. The text warns against writing an edge
+  together with its nodes (one engine links the existing nodes, the other
+  creates new ones), names what the newer engine refuses, names the reads that
+  fail on one engine (`EXISTS { ... }`, bare pattern predicates, `shortestPath`,
+  `length()`, `nodes()`, untyped relationships and others), gives portable
+  forms for "has a relationship" and "has none", says to return properties
+  rather than whole nodes because the older engine reports its own internal
+  ids, and says `EXPLAIN`/`PROFILE` are refused on one engine and run the query
+  on the other. It no longer suggests `SET n += row`, a labelled `MERGE` in a
+  batch, `CREATE (a {id: e.src})-[:KNOWS]->(b {id: e.dst})` edge batches,
+  one-hop edge writes with inline nodes, or index management (ENG-3448).
+- `drop_collection` notes that a collection leaves the listing when the drop
+  succeeds, that a very large collection can need a retry, that storage is
+  retained, and that a write during a drop can survive it (ENG-3448).
+
+## [1.9.2] - 2026-11-28
+
+### Fixed
+
+- `hydradb_update` and `hydradb_delete` are sent once after a 5xx or a dropped
+  connection, as `hydradb_ingest` already was, and the error says the outcome is
+  unknown. A repeated delete used to report a source it had just removed as
+  still there (ENG-5285).
+- A write counts as done only when its answer confirms it. A 200 with an HTML
+  page or with `{}` made `hydradb_ingest`, `hydradb_delete`, `hydradb_feedback`,
+  `hydradb_delete_collection`, `hydradb_connector_sync` and `hydradb_graph_admin`
+  `create_database` report success; they now fail, show what came back, and say
+  the write may or may not have applied (ENG-5286).
+- `hydradb_inspect` reports a 200 it cannot read as such, instead of
+  `Could not fetch source ...: [object Object]` (ENG-5286).
+- A rating-only `hydradb_feedback` call returns the validator's reason instead
+  of `Cannot set property message of [object Object] which has only a getter`.
+  No tool error is replaced by that TypeError any more (ENG-5287).
+- `hydradb_databases` lists only the databases the API returned, and says when
+  the connection's default database is not among them (ENG-5287).
+- A knowledge item whose title ends in a full stop is stored as `title.md`, not
+  `title..md` (ENG-5287).
+- `hydradb_list` by ids that match nothing names those ids and the scope it
+  searched, instead of reading as an empty workspace default (ENG-5287).
+- `hydradb_update` on a connection with no default collection edits an item in
+  the workspace default collection: it looks up the collection the item is
+  stored in, since the API needs one named on an edit (ENG-5287).
+- With `structured: true`, a `hydradb_query` whose text was cut lists in
+  `sources` only what the text shows, and carries `shown`, `total` and
+  `truncated` (ENG-5287).
+- `hydradb_list` with `kind: "memory"` shows a memory's title labelled as a
+  title instead of as the memory's text. The list API returns no memory text;
+  `hydradb_inspect` reads it (ENG-5287).
+- `hydradb_subgraph` no longer prints `(untitled)` for members the API sends
+  without a title (ENG-5287).
+
+## [1.9.1] - 2026-11-28
+
+### Fixed — `hydradb_list` shows the fields a caller asked for
+
+`hydradb_list` with `include_fields` printed each field as JSON cut at 150
+characters. A connector row carries 600 to 760 characters of
+`additional_metadata`, so every connector row lost its later keys in the text
+(`slack_ts`, `github_issue_number`) while `structuredContent` kept them, and a
+host that shows only the text saw less than a host that reads the structured
+output. The text now prints the same bounded copy the structured output
+carries, and a row whose fields were cut says so. The page allowance for
+projected fields is 80,000 characters instead of 20,000, which holds a full
+page of 100 connector rows whole; before, the last rows of a 50-row page lost
+their fields (ENG-5283).
+
+### Fixed — saving text as knowledge
+
+`hydradb_ingest` with `kind: "knowledge"` and `text` failed every time with
+`400 INVALID_INPUT` "unsupported key(s) [title]". The server sent the title
+inside `document_metadata`, where the API accepts no such key. The API takes a
+document's title from its filename, which the server already sets to
+`<title>.md`, so the extra key is gone and the save goes through. Files and
+memories were not affected.
+
+## [1.9.0] - 2026-11-26
+
+### Added — `include_table_sql` and `table_limit` on `hydradb_query`
+
+`hydradb_query` refused both table options because its input schema did not
+list them. An agent that queries structured tables (CSV, Excel, PDF tables)
+can now pass `include_table_sql: true` to get the SQL statement behind a table
+answer, shown verbatim under `SQL executed` and returned in
+`tabular_data.sql` with `structured: true`, and `table_limit` (1-100) to cap
+the rows returned. Both also apply with `response_format: "markdown"`, where
+Hydra DB's own rendering prints the SQL. The pinned SDK (2.1.8) has no field
+for either, so the server adds them to the `/query` body itself (ENG-4641).
 
 ### Fixed — `hydradb_status` stops waiting on errored sources
 

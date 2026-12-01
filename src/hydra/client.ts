@@ -23,7 +23,7 @@ import type { JsonValue } from "../adapters.js";
 import { type IngestRecordType, serializeRecordType } from "../record-type.js";
 import { ConnectorsResource } from "./connectors.js";
 import { readRequestId, readResponseMeta, type ResponseMeta, unwrap } from "./envelope.js";
-import { HydraWrapperError, scrub, translateError } from "./errors.js";
+import { HydraWrapperError, scrub, translateError, UNCONFIRMED_WRITE, unexpectedShape } from "./errors.js";
 import { type GraphConfig, GraphResource } from "./graph.js";
 import {
 	type CallBudget,
@@ -525,6 +525,40 @@ function validateDatabasesResponse(response: DatabasesResponse): void {
 
 const markdownQueryResponse = z.object({ success: z.literal(true).optional(), data: z.string() });
 
+/**
+ * A write's answer, when it carries what proves the write happened. A body that
+ * is not JSON, or one without that proof, leaves the outcome unknown, and the
+ * error shows what came back instead of reporting a write nobody saw.
+ */
+function confirmed<Response, Proof extends z.ZodTypeAny>(
+	path: string,
+	proof: Proof,
+	expected: string,
+	response: Response,
+	known: readonly string[],
+): Response & z.infer<Proof> {
+	if (proof.safeParse(response).success) return response as Response & z.infer<Proof>;
+
+	throw unexpectedShape(path, expected, response, known, UNCONFIRMED_WRITE);
+}
+
+/** Every ingest answer counts its items; without the counts, nothing says what was stored. */
+const ingestProof = z.object({ successCount: z.number(), failedCount: z.number() });
+
+/** A delete answer counts what it removed, as v2's deleted_count or the memory handler's user_memory_deleted. */
+const deleteProof = z.union([
+	z.object({ deletedCount: z.number() }),
+	z.object({ userMemoryDeleted: z.union([z.number(), z.boolean()]) }),
+]);
+
+const collectionDeleteProof = z.object({ status: z.string().min(1) });
+
+/** Listed rows with the collection each is stored in. */
+const storedRows = z.object({ sources: z.array(z.object({ id: z.string(), collection: z.string().optional() }).passthrough()) });
+
+/** A fetch answer says whether it succeeded; anything else is not one. */
+const inspectAnswer = z.object({ success: z.boolean(), error: z.string().nullish() }).passthrough();
+
 export interface HydraConfig {
 	/** Bearer token (the HydraDB API key). */
 	token: string;
@@ -586,6 +620,13 @@ export interface QueryParams {
 	queryForcefulRelations?: boolean;
 	/** Resolve time-based questions using dated facts. The API defaults it on. */
 	temporalReasoning?: boolean;
+	/**
+	 * Return the SQL statement behind a table answer in `tabular_data.sql`.
+	 * Sent by `queryClient`: the pinned SDK has no field for it.
+	 */
+	includeTableSql?: boolean;
+	/** Maximum table rows in `tabular_data.records`, 1 to 100 (API default 100). */
+	tableLimit?: number;
 	/**
 	 * `structured` asks the API to leave out its `llm_prompt` rendering. The
 	 * Markdown form is a different response shape; see `queryMarkdown`.
@@ -1493,6 +1534,45 @@ export class ContextResource extends Resource {
 	}
 
 	/**
+	 * The SDK client that sends one `/query` call.
+	 *
+	 * The pinned SDK (2.1.8) has no `include_table_sql` or `table_limit` field,
+	 * and its serializer drops keys it does not know. When a call sets either,
+	 * this client adds them to the JSON body after the SDK has serialized it,
+	 * so the SDK still parses the response and the shared retry and
+	 * cancellation policy still applies. Remove this once a released SDK
+	 * serializes both fields itself.
+	 */
+	private queryClient(params: QueryParams): HydraDBClient {
+		if (params.includeTableSql == null && params.tableLimit == null) return this.sdk;
+
+		if (!this.raw) throw new Error("include_table_sql and table_limit need an HTTP transport.");
+		const raw = this.raw;
+
+		const fetchFn: typeof fetch = (input, init) => {
+			const body = z.record(z.string(), z.unknown()).parse(JSON.parse(String(init?.body)));
+
+			if (params.includeTableSql != null) body.include_table_sql = params.includeTableSql;
+
+			if (params.tableLimit != null) body.table_limit = params.tableLimit;
+
+			return (raw.fetchFn ?? fetch)(input, { ...init, body: JSON.stringify(body) });
+		};
+
+		return new HydraDBClient({
+			token: raw.token,
+			baseUrl: raw.baseUrl,
+			fetch: fetchFn,
+			headers: raw.headers,
+			// Same settings as the connection's own client: one attempt, a timer
+			// past the deadline the retry loop enforces, logs to stderr.
+			timeoutInSeconds: raw.timeoutMs / 1000 + 5,
+			maxRetries: 0,
+			logging: { logger: STDERR_LOGGER },
+		});
+	}
+
+	/**
 	 * The single retrieval entry point (SDK `client.query`).
 	 *
 	 * `async` so the operator/retrieval validation surfaces as a rejection,
@@ -1503,6 +1583,7 @@ export class ContextResource extends Resource {
 		opts?: RequestOptions,
 	): Promise<QueryResult> {
 		const request = this.queryRequest(params);
+		const client = this.queryClient(params);
 		const queryExplicitRelations = params.queryExplicitRelations ?? params.followForcefulRelations ?? params.queryForcefulRelations;
 		const additionalGraphContext = params.additionalGraphContext ?? params.additionalContext;
 		if (params.kind === "unified") {
@@ -1523,7 +1604,7 @@ export class ContextResource extends Resource {
 				const unified = unifiedFromV2Route(body);
 				if (unified !== undefined) return unified;
 				response = serialization.HandlerEnvelopeSearchV2RetrievalResult.parseOrThrow(body, SDK_PARSE_OPTS);
-			} else response = await this.sdk.query(request, o);
+			} else response = await client.query(request, o);
 			const unified = unifiedFromV2Route(response);
 			if (unified !== undefined) return unified;
 			validateQueryResponse(response);
@@ -1541,7 +1622,8 @@ export class ContextResource extends Resource {
 		// under its new name.
 		return compact({ ...body,
 			query_forceful_relations: undefined, additional_context: undefined,
-			query_explicit_relations: explicitRelations, additional_graph_context: graphHint });
+			query_explicit_relations: explicitRelations, additional_graph_context: graphHint,
+			include_table_sql: params.includeTableSql, table_limit: params.tableLimit });
 	}
 
 	/**
@@ -1553,6 +1635,7 @@ export class ContextResource extends Resource {
 		opts?: RequestOptions,
 	): Promise<string> {
 		const request: SDK.SearchQueryRequest = { ...this.queryRequest(params), responseFormat: "markdown" };
+		const client = this.queryClient(params);
 
 		return this.call("/query", "idempotent", opts, async (o) => {
 			let response: unknown;
@@ -1563,7 +1646,7 @@ export class ContextResource extends Resource {
 				}, o);
 				response = await sdkResponseBody(result);
 				if (!result.ok) throw new HydraDBError({ statusCode: result.status, body: response });
-			} else response = await this.sdk.query(request, o);
+			} else response = await client.query(request, o);
 
 			// The SDK types `data` as the result object and passes the string
 			// through unparsed. Anything else is not a successful Markdown answer.
@@ -1589,6 +1672,19 @@ export class ContextResource extends Resource {
 		params: IngestParams,
 		opts?: RequestOptions,
 	): Promise<SDK.IngestionV2IngestResponse> {
+		return confirmed(
+			"/context/ingest",
+			ingestProof,
+			"an ingest result with success_count and failed_count",
+			await this.sendIngest(params, opts),
+			[this.raw?.token ?? ""],
+		);
+	}
+
+	private async sendIngest(
+		params: IngestParams,
+		opts?: RequestOptions,
+	): Promise<SDK.IngestionV2IngestResponse> {
 		if (params.items != null && params.acl !== undefined) throw new Error("acl must be specified per item, not beside items.");
 		if (params.kind === "unified") return this.ingestUnified(params, opts);
 
@@ -1611,7 +1707,6 @@ export class ContextResource extends Resource {
 		if (params.acl !== undefined || params.items?.some((item) => item.acl !== undefined)) {
 			throw new Error("acl is not supported by legacy split memory, bare knowledge, or file ingestion. Use appKnowledge item ACLs or an explicitly selected unified context API.");
 		}
-
 		const request: SDK.IngestContextRequest = {
 			...this.scope(params.collection, params.database),
 			type: params.kind as SDK.IngestContextRequestType,
@@ -1821,12 +1916,15 @@ export class ContextResource extends Resource {
 				if (input.text == null) throw new Error("A knowledge item requires text.");
 
 				const title = input.title ?? "document";
-				const filename = input.filename ?? (/\.md$/i.test(title) ? title : `${title}.md`);
+				// A title ending in a full stop ("...failover.") would otherwise be
+				// stored as "...failover..md".
+				const filename = input.filename ?? (/\.md$/i.test(title) ? title : `${title.replace(/\.+$/, "")}.md`);
 				const metadataItem: Record<string, JsonValue> = {};
 
+				// The title travels as the upload's filename, which the API stores as
+				// the document's title. `document_metadata` takes no `title` key and
+				// the API rejects the whole request when it sees one.
 				if (input.sourceId != null) metadataItem.id = input.sourceId;
-
-				if (input.title != null) metadataItem.title = input.title;
 
 				if (input.metadata != null) metadataItem.metadata = input.metadata;
 
@@ -1889,14 +1987,14 @@ export class ContextResource extends Resource {
 
 		const scope = this.scope(params.collection, params.database);
 
-		if (scope.collection == null) {
-			throw new Error(
-				"A collection is required to update context metadata. List collections, then pass one explicitly.",
-			);
-		}
+		// The API needs the collection named on an edit, where every other route
+		// falls back to the workspace default, so the default is resolved here:
+		// the item's own row says which collection it is stored in.
+		const collection = scope.collection ?? await this.storedCollection(params.id, scope.database, opts);
 
 		const request: SDK.HandlerContextMetadataUpdateRequest = {
 			...scope,
+			collection,
 			id: params.id,
 		};
 
@@ -1906,7 +2004,9 @@ export class ContextResource extends Resource {
 
 		if (params.acl !== undefined) request.acl = params.acl;
 
-		return this.call("/context/{id}/metadata", "idempotent", opts, (o) =>
+		// Not retried after an unclear failure: a repeat cannot tell the caller
+		// whether the first attempt applied, and that is what they need to know.
+		return this.call("/context/{id}/metadata", "unsafe", opts, (o) =>
 			this.sdk.context.updateSourceMetadata(request, o),
 		);
 	}
@@ -1979,6 +2079,21 @@ export class ContextResource extends Resource {
 			...(params.upsert != null ? { upsert: params.upsert } : {}),
 		};
 		return this.rawWire("unified ingest", "POST", "/context/ingest", body, opts?.signal, opts?.onMeta).then(parseUnifiedIngestResponse);
+	}
+
+	/** The collection the workspace default stores `id` in, from that item's listed row. */
+	private async storedCollection(id: string, database: string, opts?: RequestOptions): Promise<string> {
+		const listed = storedRows.safeParse(await this.list({ kind: "all", ids: [id], database }, opts));
+		const collection = listed.success ? listed.data.sources.find((row) => row.id === id)?.collection : undefined;
+
+		if (collection == null || collection === "") {
+			throw new Error(
+				`"${id}" is not in the workspace default of database "${database}", so its collection is unknown. ` +
+				"List collections, then pass the one that holds it.",
+			);
+		}
+
+		return collection;
 	}
 
 	/** List memories or knowledge sources (SDK `context.list`). */
@@ -2126,11 +2241,11 @@ export class ContextResource extends Resource {
 	}
 
 	/** Fetch a source's content (SDK `context.inspect`; was "fetch content"). */
-	inspect(
+	async inspect(
 		params: InspectParams,
 		opts?: RequestOptions,
 	): Promise<SDK.FetchV2SourceFetchResponse> {
-		return this.call("/context/inspect", "idempotent", opts, (o) =>
+		const response = await this.call<SDK.FetchV2SourceFetchResponse, unknown>("/context/inspect", "idempotent", opts, (o) =>
 			this.sdk.context.inspect({
 				...this.scope(params.collection, params.database),
 				id: params.id,
@@ -2139,6 +2254,12 @@ export class ContextResource extends Resource {
 				acl: params.acl,
 			}, o),
 		);
+
+		if (!inspectAnswer.safeParse(response).success) {
+			throw unexpectedShape("/context/inspect", "a fetch result with a success flag", response, [this.raw?.token ?? ""]);
+		}
+
+		return response;
 	}
 
 	/** Per-source indexing progress (SDK `context.status`). */
@@ -2237,22 +2358,25 @@ export class ContextResource extends Resource {
 	}
 
 	/** Delete memories or knowledge sources (SDK `context.delete`). */
-	delete(
+	async delete(
 		params: DeleteParams,
 		opts?: RequestOptions,
 	): Promise<SDK.SourcesMemoryDeleteResponse> {
-		if (params.kind === "unified") {
-			return this.rawWire("unified delete", "DELETE", "/context", {
+		// Not safe to send twice: a repeat after the first one applied answers
+		// "not found", which reports a deletion that happened as one that failed.
+		const response = params.kind === "unified"
+			? await this.rawWire("unified delete", "DELETE", "/context", {
 				...this.scope(params.collection, params.database), ids: params.ids,
-			}, opts?.signal, opts?.onMeta).then((data) => serialization.SourcesMemoryDeleteResponse.parseOrThrow(data, SDK_PARSE_OPTS));
-		}
-		return this.call("/context", "idempotent", opts, (o) =>
+			}, opts?.signal, opts?.onMeta).then((data) => serialization.SourcesMemoryDeleteResponse.parseOrThrow(data, SDK_PARSE_OPTS))
+			: await this.call<SDK.SourcesMemoryDeleteResponse, unknown>("/context", "unsafe", opts, (o) =>
 			this.sdk.context.delete({
 				...this.scope(params.collection, params.database),
 				ids: params.ids,
 				type: params.kind as SDK.SourcesV2SourceDeleteRequestType,
 			}, o),
 		);
+
+		return confirmed("/context", deleteProof, "a delete result with deleted_count or user_memory_deleted", response, [this.raw?.token ?? ""]);
 	}
 }
 
@@ -2643,11 +2767,19 @@ export class DatabasesResource extends Resource {
 
 		// A repeat after the first succeeded answers "not found", which would
 		// report a deletion that happened as one that failed.
-		return this.call("/databases/collections", "unsafe", opts, (o) =>
+		const response = await this.call<SDK.TenantsSubTenantDeleteResponse, unknown>("/databases/collections", "unsafe", opts, (o) =>
 			this.sdk.databases.deleteCollection(
 				{ database, collection: collection ?? params.collection.trim() },
 				o,
 			),
+		);
+
+		return confirmed(
+			"/databases/collections",
+			collectionDeleteProof,
+			"a collection delete result with a status",
+			response,
+			[this.raw?.token ?? ""],
 		);
 	}
 }
@@ -2763,7 +2895,7 @@ export type FeedbackParams = z.input<typeof feedbackParamsSchema>;
  * same reason.
  */
 const feedbackResultSchema = z.object({
-	recorded: z.boolean().optional(),
+	recorded: z.boolean(),
 	feedback_id: z.string().optional(),
 	request_id: z.string().optional(),
 	message: z.string().optional(),
@@ -2806,7 +2938,13 @@ export class FeedbackResource extends Resource {
 	}
 
 	async submit(params: FeedbackParams, opts?: RequestOptions): Promise<FeedbackResult> {
-		const validated = feedbackParamsSchema.parse(params);
+		const parsed = feedbackParamsSchema.safeParse(params);
+
+		// The schema's own messages say what to fix; a ZodError's message is
+		// its issues as JSON.
+		if (!parsed.success) throw new Error(parsed.error.issues.map((issue) => issue.message).join(" "));
+
+		const validated = parsed.data;
 
 		// Scope is optional on /feedback, but a collection cannot be resolved
 		// without its database (the server 400s on collection-alone), so this goes
@@ -2855,7 +2993,7 @@ export class FeedbackResource extends Resource {
 			opts,
 		);
 
-		return feedbackResultSchema.parse(result);
+		return confirmed("/feedback", feedbackResultSchema, "a feedback result with `recorded`", result, [this.raw.token]);
 	}
 }
 

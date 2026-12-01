@@ -152,7 +152,7 @@ const MAIN_SPLIT_KNOWLEDGE_TEXT = {
 	collection: "notes",
 	type: "knowledge",
 	upsert: "true",
-	document_metadata: JSON.stringify([{ title: "note one" }]),
+	document_metadata: JSON.stringify([{}]),
 	documents: "<file note one.md text/markdown note one>",
 };
 
