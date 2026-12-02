@@ -622,26 +622,14 @@ function collectionNamesOf(res: unknown): string[] | null {
 /** The API's wording when a key's scope does not cover the route it called. */
 const SCOPE_DENIED = /scope does not permit/i;
 
-/** Text with something in it. */
-const nonBlank = z.string().trim().min(1);
+/** A 403 body with nothing in it: no body, an empty string or `{}`. */
+function isEmptyBody(body: unknown): boolean {
+	if (body == null) return true;
 
-/**
- * A JSON error body that says why the API refused the request, in any shape
- * the API has used: `error.message` or `error.code` (the v2 envelope), `error`
- * as a string, a top-level `detail` (a string, or the object the SDK declares;
- * older BYOC builds send it), or a top-level `message`. The code `FORBIDDEN`
- * alone only repeats the 403 status, so it is not a reason.
- */
-const refusalReasonSchema = z.union([
-	z.object({ error: z.object({ message: nonBlank }) }),
-	z.object({ error: z.object({ code: nonBlank.refine((code) => !/^forbidden$/i.test(code)) }) }),
-	z.object({ error: nonBlank }),
-	z.object({ detail: nonBlank }),
-	z.object({ detail: z.object({ message: nonBlank }) }),
-	z.object({ detail: z.object({ errorCode: nonBlank }) }),
-	z.object({ detail: z.object({ error_code: nonBlank }) }),
-	z.object({ message: nonBlank }),
-]);
+	if (typeof body === "string") return body.trim() === "";
+
+	return typeof body === "object" && !Array.isArray(body) && Object.keys(body).length === 0;
+}
 
 /** End `text` with one full stop, so a sentence can follow it. */
 function sentence(text: string): string {
@@ -3019,41 +3007,23 @@ export function createHydraDBServer(
 	}
 
 	/**
-	 * Run a database write, adding write-permission guidance to a 403 only
-	 * when the API's own answer does not rule it out.
+	 * Run a database write, adding write-permission advice to a 403 only when
+	 * the API's answer does not give another reason.
 	 *
 	 * The API answers 403 FORBIDDEN for more than one reason: a key whose scope
 	 * does not cover the route, and a plan that allows no further database.
 	 * Every 403 used to be explained as a read-only credential, which sent a
-	 * plan-limited user to reissue a key that was fine. The API's reason is
-	 * already in `error.message`; when the body gives one, in any shape, it is
-	 * the whole answer. A body that is not JSON (a proxy's HTML page) gives no
-	 * reason, and it is not repeated: only the status and the guidance are.
+	 * plan-limited user to reissue a key that was fine. So:
+	 * - a scope denial gets the advice;
+	 * - a 403 with an empty body may be a read-only credential, so it gets a hint;
+	 * - any other 403 is shown as the API worded it (already scrubbed and capped);
+	 * - anything that is not a 403 is rethrown unchanged.
 	 */
 	async function databaseWrite<T>(run: () => Promise<T>): Promise<T> {
 		try {
 			return await run();
 		} catch (error) {
-			if (!(error instanceof HydraWrapperError)) throw error;
-
-			const guidance = "If this credential is read-only, it cannot perform database writes; " +
-				"verify its permissions or reconnect with write permission.";
-
-			// The SDK parses a 403 body on POST /databases as an object, so a proxy's
-			// HTML page there becomes a ParseError with no status that quotes the page.
-			if (
-				error.status === undefined &&
-				error.cause instanceof Error &&
-				error.cause.name === "ParseError" &&
-				/Received "\s*</.test(error.cause.message)
-			) {
-				throw new Error(
-					`Hydra DB ${error.path}: the response was not JSON, so it may come from a proxy ` +
-					`or gateway, and it gives no reason. ${guidance}`,
-				);
-			}
-
-			if (error.status !== 403) throw error;
+			if (!(error instanceof HydraWrapperError) || error.status !== 403) throw error;
 
 			if (SCOPE_DENIED.test(error.message)) {
 				throw new Error(
@@ -3063,16 +3033,14 @@ export function createHydraDBServer(
 				);
 			}
 
-			if (refusalReasonSchema.safeParse(error.body).success) throw error;
-
-			if (nonBlank.safeParse(error.body).success) {
+			if (isEmptyBody(error.body)) {
 				throw new Error(
-					`Hydra DB ${error.path} → 403: the response was not JSON, so it may come from a proxy ` +
-					`or gateway, and it gives no reason. ${guidance}`,
+					`${sentence(error.message)} If this credential is read-only, it cannot perform ` +
+					"database writes; verify its permissions or reconnect with write permission.",
 				);
 			}
 
-			throw new Error(`${sentence(error.message)} The API gave no reason. ${guidance}`);
+			throw error;
 		}
 	}
 

@@ -22,12 +22,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   client config used this form, including `@latest` and `@^1.1.0`.
 - `hydradb_database_create`, `hydradb_database_delete` and
   `hydradb_database_schema_update` no longer blame every 403 on a read-only
-  key. A 403 that says why it was refused, such as a plan limit, is reported as
-  the API worded it. A reason can be `error.message`, `error.code` (other than
-  `FORBIDDEN`), a top-level `detail` or a top-level `message`. The
-  write-permission advice is added only to a scope denial, and to a 403 with
-  no reason as a possibility. A 403 that is not JSON, such as a proxy's HTML
-  page, gets the same advice, and the page is not repeated.
+  key. A 403 whose message says the key's scope does not permit the operation
+  gets the write-permission advice. A 403 with an empty body (no body, an
+  empty string or `{}`) gets the hint "If this credential is read-only, it
+  cannot perform database writes; verify its permissions or reconnect with
+  write permission." Any other 403, such as a plan limit, a firewall's plain
+  text or a proxy's HTML page, is shown as the API or proxy answered it, with
+  no advice. An error with another status, or with no status, is passed on
+  unchanged.
 - A request with a Host that is not allowed gets a 421 that names the refused
   Host and the `ALLOWED_HOSTS` setting, not only "Misdirected request".
 

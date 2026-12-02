@@ -197,9 +197,9 @@ settings are `max_length`, `enable_match`, `enable_dense_embedding`, and
 
 After `hydradb_database_create` accepts a request, call
 `hydradb_database_readiness` until the database is ready. A 403 from a write
-tool can indicate missing write permission. Read-only credentials cannot perform
-database writes; verify the credential's permissions or reconnect with write
-permission.
+tool shows the API's reason, for example a plan limit. When the reason is that
+the key's scope does not permit the write, or when the 403 has no body, the tool
+adds that read-only credentials cannot perform database writes.
 
 To turn the database management tools off entirely:
 
