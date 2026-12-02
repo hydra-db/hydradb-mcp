@@ -6,8 +6,7 @@
   "type": "module",
   "main": "dist/index.js",
   "bin": {
-    "hydradb-mcp": "dist/index.js",
-    "hydradb-mcp-http": "dist/http.js"
+    "hydradb-mcp": "dist/cli.js"
   },
   "files": [
     "dist",

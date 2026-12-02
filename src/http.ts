@@ -599,15 +599,8 @@ function main(): void {
 	installLifecycle(httpServer);
 }
 
-// Only auto-start when run as a script, so tests can import `createHttpApp`
-// without binding a port. Covers `node dist/http.js`, `tsx src/http.ts`, and
-// the Docker entrypoint.
-const invokedAsScript =
-	import.meta.url === `file://${process.argv[1]}` ||
-	process.argv[1]?.endsWith("/http.js") ||
-	process.argv[1]?.endsWith("/http.ts");
-
-if (invokedAsScript) {
+/** Start the HTTP server. `hydradb-mcp http` (src/cli.ts) calls this. */
+export function startHttpServer(): void {
 	try {
 		main();
 	} catch (error) {
@@ -615,6 +608,17 @@ if (invokedAsScript) {
 		process.exitCode = 1;
 	}
 }
+
+// Only auto-start when run as a script, so tests can import `createHttpApp`
+// without binding a port. Covers `node dist/http.js`, `tsx src/http.ts`, and
+// the Docker entrypoint. A bin link has a different path in argv[1] and does
+// not match, so the package command goes through src/cli.ts instead.
+const invokedAsScript =
+	import.meta.url === `file://${process.argv[1]}` ||
+	process.argv[1]?.endsWith("/http.js") ||
+	process.argv[1]?.endsWith("/http.ts");
+
+if (invokedAsScript) startHttpServer();
 
 // Re-exported so callers importing the HTTP entry point get the config helpers
 // from one place.
