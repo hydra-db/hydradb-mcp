@@ -10,6 +10,8 @@
 // `http -h 0.0.0.0` does not stop the server. A leading `--`, which
 // `npx ... -- http` passes through, is dropped.
 
+import { quote } from "./quote.js";
+
 /** What the command does for one argument list. `warning` goes to stderr. */
 export type CliAction =
 	| { kind: "help" }
@@ -55,8 +57,7 @@ const VERSION = new Set(["--version", "-v", "-V"]);
 const MAX_HINT_VALUE = 64;
 
 function quoted(args: readonly string[]): string {
-	// JSON escapes control characters but not the two Unicode line separators.
-	return args.map((arg) => JSON.stringify(arg).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029")).join(" ");
+	return args.map((arg) => quote(arg)).join(" ");
 }
 
 /**

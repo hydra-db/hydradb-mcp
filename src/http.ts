@@ -41,6 +41,7 @@ import {
 	type ResolvedIdentity,
 } from "./http-config.js";
 import { logger } from "./logger.js";
+import { quote } from "./quote.js";
 import {
 	introspect,
 	isAccessToken,
@@ -201,7 +202,7 @@ export function createHttpApp(config: HttpServerConfig): Express {
 		if (!host || !allowedHosts.has(host.toLowerCase())) {
 			// Names the refused Host (the client sent it, so it is no secret) and
 			// the setting to change. The allowlist itself is not listed.
-			const shown = host ? JSON.stringify(host.length > MAX_SHOWN_HOST ? `${host.slice(0, MAX_SHOWN_HOST)}…` : host) : "";
+			const shown = host ? quote(host.length > MAX_SHOWN_HOST ? `${host.slice(0, MAX_SHOWN_HOST)}…` : host) : "";
 			const key = host?.toLowerCase() ?? "";
 
 			if (!loggedRefusedHosts.has(key) && loggedRefusedHosts.size < MAX_LOGGED_REFUSED_HOSTS) {
@@ -532,7 +533,7 @@ export function createHttpApp(config: HttpServerConfig): Express {
 	for (const entry of allowedHosts) {
 		if (entry.includes("/")) {
 			banner(
-				`WARNING: ALLOWED_HOSTS entry ${JSON.stringify(entry)} has a scheme or a path, so it never ` +
+				`WARNING: ALLOWED_HOSTS entry ${quote(entry)} has a scheme or a path, so it never ` +
 					'matches a Host header. Use the host only, for example "mcp.example.com".',
 			);
 		}

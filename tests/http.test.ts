@@ -124,6 +124,36 @@ test("a request with no Host header gets a 421 with no ALLOWED_HOSTS advice", as
 	assert.equal(body.error.message, "Misdirected request: the request has no Host header.");
 });
 
+test("a C1 control byte in a refused Host is escaped in the log line and the 421", async (t) => {
+	const lines: string[] = [];
+	t.mock.method(console, "error", (line: string) => {
+		lines.push(line);
+	});
+
+	// Byte 0x9B decodes (latin1) to U+009B, the 8-bit CSI. Node's client will
+	// not send it, so the request goes over a raw socket.
+	const raw = await new Promise<string>((resolve, reject) => {
+		let data = "";
+		const socket = connect(port, "127.0.0.1", () => {
+			socket.end(Buffer.concat([
+				Buffer.from("GET /health HTTP/1.1\r\nHost: c1"),
+				Buffer.from([0x9b]),
+				Buffer.from("31mx.example\r\nConnection: close\r\n\r\n"),
+			]));
+		});
+		socket.setEncoding("utf8").on("data", (chunk: string) => {
+			data += chunk;
+		});
+		socket.on("end", () => resolve(data)).on("error", reject);
+	});
+
+	assert.match(raw, /^HTTP\/1\.1 421 /);
+	assert.deepEqual(lines, [
+		'[hydradb-mcp] Refused a request with Host "c1\\u009b31mx.example": it is not in ALLOWED_HOSTS. Each refused Host is logged once.',
+	]);
+	assert.ok(raw.includes('Host \\"c1\\\\u009b31mx.example\\"'), raw);
+});
+
 test("each distinct refused Host is logged once at every log level, naming ALLOWED_HOSTS only", async (t) => {
 	const lines: string[] = [];
 	t.mock.method(console, "error", (line: string) => {

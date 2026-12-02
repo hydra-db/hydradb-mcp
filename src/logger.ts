@@ -4,6 +4,7 @@
  */
 
 import { type EnvSource, readEnv, type WarnFn } from "./config.js";
+import { quote } from "./quote.js";
 
 export enum LogLevel {
 	DEBUG = 0,
@@ -61,7 +62,7 @@ function formatMessage(
 	const levelName = LOG_LEVEL_NAMES[level];
 	if (meta && Object.keys(meta).length > 0) {
 		try {
-			return `[${timestamp}] [hydradb-mcp] ${levelName}: ${message} ${JSON.stringify(meta)}`;
+			return `[${timestamp}] [hydradb-mcp] ${levelName}: ${message} ${quote(meta)}`;
 		} catch {
 			return `[${timestamp}] [hydradb-mcp] ${levelName}: ${message} [unstringifiable]`;
 		}

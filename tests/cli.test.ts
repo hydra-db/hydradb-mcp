@@ -73,6 +73,15 @@ test("an unknown argument starts the stdio server with one warning line", () => 
 	}
 });
 
+test("C1, DEL and bidi characters in an unknown argument are escaped in the warning", () => {
+	const action = parseCliArgs(["a\u009b31m\u007f\u202eb"]);
+	const warning = action.kind === "stdio" ? (action.warning ?? "") : "";
+
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: the test looks for control characters.
+	assert.doesNotMatch(warning, /[\u0000-\u001f\u007f-\u009f\u202a-\u202e]/);
+	assert.ok(warning.includes('"a\\u009b31m\\u007f\\u202eb"'), warning);
+});
+
 test("an env hint value stays on one line and is cut when long", () => {
 	const action = parseCliArgs(["http", "--port", `9000\n\u001b[31mRED\r\u2028${"x".repeat(100)}`]);
 	const warning = action.kind === "http" ? (action.warning ?? "") : "";
