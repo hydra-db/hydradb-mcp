@@ -157,8 +157,11 @@ const MAX_SHOWN_HOST = 200;
 /** How many distinct refused Host values the server logs at every log level. */
 const MAX_LOGGED_REFUSED_HOSTS = 100;
 
-/** A Host with a port: `name:8080` or `[::1]:8080`, not a bare IPv6 `[::1]`. */
-const HOST_HAS_PORT = /:\d+$/;
+/**
+ * A Host with a port: `name:8080` or `[::1]:8080`, not a bare IPv6 `[::1]`.
+ * An empty port (`name:`) counts too, because the Host as sent has the colon.
+ */
+const HOST_HAS_PORT = /:\d*$/;
 
 /**
  * Build the Express app for the HTTP transport.
@@ -212,6 +215,12 @@ export function createHttpApp(config: HttpServerConfig): Express {
 						? `Refused a request with Host ${shown}: it is not in ALLOWED_HOSTS. Each refused Host is logged once.`
 						: "Refused a request with no Host header. This is logged once.",
 				);
+				if (loggedRefusedHosts.size === MAX_LOGGED_REFUSED_HOSTS) {
+					banner(
+						`Logged ${MAX_LOGGED_REFUSED_HOSTS} refused Hosts; further refused Hosts are not logged ` +
+							"(set HYDRADB_LOG_LEVEL=WARN to log each one).",
+					);
+				}
 			} else {
 				logger.warn("rejected request with disallowed Host header", {
 					host,
@@ -531,10 +540,11 @@ export function createHttpApp(config: HttpServerConfig): Express {
 	}
 
 	for (const entry of allowedHosts) {
-		if (entry.includes("/")) {
+		// The allowlist is an exact lookup: no scheme, path, wildcard or subnet.
+		if (entry.includes("/") || entry.includes("*")) {
 			banner(
-				`WARNING: ALLOWED_HOSTS entry ${quote(entry)} has a scheme or a path, so it never ` +
-					'matches a Host header. Use the host only, for example "mcp.example.com".',
+				`WARNING: ALLOWED_HOSTS entry ${quote(entry)} contains a scheme, path, wildcard or range, so it ` +
+					'never matches a Host header. Entries must be exact host[:port], for example "mcp.example.com".',
 			);
 		}
 	}

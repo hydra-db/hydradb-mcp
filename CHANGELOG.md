@@ -42,12 +42,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   values are never listed.
 - The HTTP server logs one line for each distinct refused Host (and one for
   a request with no Host), at every log level, for the first 100 values.
-  After that, a refused Host is logged only at `HYDRADB_LOG_LEVEL=WARN` or
-  lower, as before. The line names the Host and `ALLOWED_HOSTS`, never the
-  allowed values.
+  One more line then says that further refused Hosts are not logged. After
+  that, a refused Host is logged only at `HYDRADB_LOG_LEVEL=WARN` or lower,
+  as before. The line names the Host and `ALLOWED_HOSTS`, never the allowed
+  values.
 - The HTTP server warns at startup about an `ALLOWED_HOSTS` entry with a
-  scheme or a path (for example `https://mcp.example.com`), because such an
-  entry never matches a Host header.
+  scheme, a path, a wildcard or a range (for example `https://mcp.example.com`,
+  `*.example.com` or `10.0.0.0/8`), because such an entry never matches a
+  Host header. Entries must be an exact host or host:port.
 
 ### Changed
 

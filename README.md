@@ -803,8 +803,9 @@ example `-p 9000:8080`, add `-e ALLOWED_HOSTS=localhost:9000`. Otherwise the
 server refuses requests to `localhost:9000` with `421`. The `421` answer names
 the refused `Host`, so you can see what to add to `ALLOWED_HOSTS`. The server
 also logs each refused `Host` once, at every log level (up to 100 values). An
-`ALLOWED_HOSTS` entry is a host, not a URL: the server warns at startup about an
-entry with a scheme (`https://`) or a path, because it never matches.
+`ALLOWED_HOSTS` entry is an exact host or host:port, not a URL: the server warns
+at startup about an entry with a scheme (`https://`), a path, a wildcard (`*`)
+or a range (`10.0.0.0/8`), because it never matches.
 
 ### Sign in with HydraDB (OAuth)
 

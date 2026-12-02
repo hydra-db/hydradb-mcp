@@ -99,6 +99,16 @@ test("a refused Host with no port is to be added as sent, not with a port", asyn
 	);
 });
 
+test("a refused Host with an empty port is to be added with host and port", async () => {
+	const res = await request("GET", "/health", { host: "evil.example.com:" });
+	assert.equal(res.status, 421);
+	assert.equal(
+		JSON.parse(res.body).error.message,
+		'Misdirected request: Host "evil.example.com:" is not in this server\'s ALLOWED_HOSTS. ' +
+			"If you run this server, add this host and port to ALLOWED_HOSTS.",
+	);
+});
+
 test("a long refused Host is cut at 200 characters with an ellipsis", async () => {
 	const host = `${"a".repeat(250)}.example.com`;
 	const res = await request("GET", "/health", { host });
@@ -206,9 +216,14 @@ test("the refused-Host log stops after 100 distinct values", async (t) => {
 	}
 
 	assert.equal(lines.filter((line) => line.includes("Refused a request")).length, 100);
+	assert.equal(
+		lines.at(-1),
+		"[hydradb-mcp] Logged 100 refused Hosts; further refused Hosts are not logged (set HYDRADB_LOG_LEVEL=WARN to log each one).",
+	);
+	assert.equal(lines.length, 101, "the cap line is written once");
 });
 
-test("an ALLOWED_HOSTS entry with a scheme or a path is warned about at startup", (t) => {
+test("an ALLOWED_HOSTS entry with a scheme, path, wildcard or range is warned about at startup", (t) => {
 	const lines: string[] = [];
 	t.mock.method(console, "error", (line: string) => {
 		lines.push(line);
@@ -217,13 +232,27 @@ test("an ALLOWED_HOSTS entry with a scheme or a path is warned about at startup"
 		port: 0,
 		bindAddress: "127.0.0.1",
 		allowedOrigins: [],
-		allowedHosts: buildAllowedHosts(8080, ["https://mcp.example.com", "mcp.example.com/mcp", "ok.example.com"]),
+		allowedHosts: buildAllowedHosts(8080, [
+			"https://mcp.example.com",
+			"mcp.example.com/mcp",
+			"*.example.com",
+			"10.0.0.0/8",
+			"ok.example.com",
+			"mcp.example.com:443",
+			"[::1]:9000",
+		]),
 		trustProxy: false,
 	});
 
+	const warning = (entry: string) =>
+		`[hydradb-mcp] WARNING: ALLOWED_HOSTS entry "${entry}" contains a scheme, path, wildcard or range, so it never ` +
+		'matches a Host header. Entries must be exact host[:port], for example "mcp.example.com".';
+
 	assert.deepEqual(lines, [
-		'[hydradb-mcp] WARNING: ALLOWED_HOSTS entry "https://mcp.example.com" has a scheme or a path, so it never matches a Host header. Use the host only, for example "mcp.example.com".',
-		'[hydradb-mcp] WARNING: ALLOWED_HOSTS entry "mcp.example.com/mcp" has a scheme or a path, so it never matches a Host header. Use the host only, for example "mcp.example.com".',
+		warning("https://mcp.example.com"),
+		warning("mcp.example.com/mcp"),
+		warning("*.example.com"),
+		warning("10.0.0.0/8"),
 	]);
 });
 
