@@ -103,6 +103,7 @@ test("http with extra arguments starts HTTP and names the env var to use", () =>
 		[["--port="], /set PORT/],
 		[["--port", "\u001b\n"], /set PORT/],
 		[["extra"], /reads its options from environment variables\. Run/],
+		[["--port", "--host", "0.0.0.0"], /set PORT.*use BIND_ADDRESS=0\.0\.0\.0/],
 	];
 
 	for (const [extra, hint] of cases) {
@@ -223,4 +224,12 @@ test("http --port warns, names PORT, and binds PORT from the environment", async
 	} finally {
 		r.child.kill("SIGKILL");
 	}
+});
+
+test("an env hint does not repeat bidi controls", () => {
+	const action = parseCliArgs(["http", "--port", "90\u202e00\u2066"]);
+	const warning = action.kind === "http" ? (action.warning ?? "") : "";
+
+	assert.doesNotMatch(warning, /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/);
+	assert.match(warning, /use PORT=9000/);
 });

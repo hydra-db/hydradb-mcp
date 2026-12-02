@@ -694,9 +694,10 @@ and listens on `PORT` (default `8080`). Set `PORT=9000` instead.
    not download a new version. So without this step, they and `hydradb-mcp`
    keep running the old version. To check, run
    `npx -y @hydradb/mcp --version`. It must print `1.10.0` or later. If your
-   npm config has `prefer-offline=true`, run
-   `npm install -g --prefer-offline=false @hydradb/mcp@latest`: the plain
-   command can install the old version again.
+   npm config sets `prefer-offline` or `offline`, the plain command can
+   install the old version again. Run
+   `npm install -g --offline=false --prefer-offline=false @hydradb/mcp@latest`
+   instead.
 2. **Your config uses `@hydradb/mcp`, `@latest` or a caret range (for example
    `@^1.1.0`)**: restart your MCP client. npx then gets 1.10.0 or later. You do
    not change the config.
@@ -952,10 +953,8 @@ RUN_LIVE_TESTS=true HYDRADB_API_KEY=your-key HYDRADB_DATABASE=your-database npm 
 - **Tool Not Found**: Make sure the package is installed and the command path is correct
 - **`npm error could not determine executable to run`**: versions 1.2.2 to 1.9.3 do not start with `npx -y @hydradb/mcp`. Use 1.10.0 or later. See [Upgrading from 1.9.x or older](#upgrading-from-19x-or-older).
 - **`npx -y @hydradb/mcp --version` prints no version** (it waits, or it says `HYDRADB_API_KEY ... is required`), or **`hydradb-mcp http` starts no HTTP server**: an old global copy runs (through npx, or as `hydradb-mcp`). Run `npm install -g @hydradb/mcp@latest`, or `npm uninstall -g @hydradb/mcp`.
-- **The same `could not determine executable to run` error after 1.10.0 is out**: first do step 1 of [Upgrading](#upgrading-from-19x-or-older). Then run `npm config get prefer-offline offline`.
-  - `prefer-offline=true`: npm uses its cached package list, which still names the old version. Run `npx -y --prefer-offline=false @hydradb/mcp@latest --version` once. It prints `1.10.0` or later and exits. Then restart your client. `npm cache clean --force` also works in this case. If you have a global copy, run step 1 again.
-  - `offline=true` (the error can also be `npm error code ENOTCACHED`): run `npx -y --offline=false @hydradb/mcp@latest --version` once, then restart your client. Do not run `npm cache clean --force` in this case: with `offline=true`, npm then cannot find any package.
-- **`npm error code ETARGET`, `No matching version found for @hydradb/mcp@1.10.0`**: you changed a pin, but `prefer-offline=true` makes npm use its cached package list, which does not have 1.10.0. Run `npx -y --prefer-offline=false @hydradb/mcp@latest --version` once, then restart your client. With `offline=true`, use `--offline=false` instead. If you have a global copy, run step 1 again.
+- **The same `could not determine executable to run` error after 1.10.0 is out** (or `npm error code ENOTCACHED`): your npm config probably sets `prefer-offline` or `offline` (check with `npm config get prefer-offline offline`), so npm uses its cached package list, which still names the old version. Run `npx -y --offline=false --prefer-offline=false @hydradb/mcp@latest --version` once. It prints `1.10.0` or later and exits. Then restart your client. Override both settings, even if only one is set: with both set, overriding one is not enough. If you have a global copy, run step 1 of [Upgrading](#upgrading-from-19x-or-older) again. Do not run `npm cache clean --force` when `offline=true`: npm then cannot find any package.
+- **`npm error code ETARGET`, `No matching version found for @hydradb/mcp@1.10.0`**: you changed a pin, but `prefer-offline=true` makes npm use its cached package list, which does not have 1.10.0. Run `npx -y --offline=false --prefer-offline=false @hydradb/mcp@latest --version` once, then restart your client. If you have a global copy, run step 1 again.
 - **`hydradb-mcp-http: command not found`**: the command is removed in 1.10.0. Use `hydradb-mcp http`.
 - **Debug Logging**: Set `HYDRADB_LOG_LEVEL=DEBUG` for verbose output
 

@@ -61,12 +61,13 @@ function quoted(args: readonly string[]): string {
 }
 
 /**
- * "use PORT=9000", with the value on one line: control characters are dropped
- * and a long value is cut, so the warning stays one line.
+ * "use PORT=9000", with the value on one line: control, line-separator and bidi
+ * characters are dropped and a long value is cut, so the warning stays one line
+ * and cannot change the terminal's text direction.
  */
 function hint(env: string, value: string): string {
 	// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this removes.
-	const clean = value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "");
+	const clean = value.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, "");
 
 	if (clean === "") return `set ${env}`;
 
@@ -83,10 +84,12 @@ function envHints(args: readonly string[]): string[] {
 
 		if (!env) continue;
 
-		const value = inline ?? args[i + 1];
+		const next = args[i + 1];
+		// A following flag is the next option, not this one's value.
+		const value = inline ?? (next?.startsWith("-") ? undefined : next);
 
 		if (inline === undefined && value !== undefined) i++;
-		hints.push(value === undefined || value.startsWith("-") ? `set ${env}` : hint(env, value));
+		hints.push(value === undefined ? `set ${env}` : hint(env, value));
 	}
 
 	return hints;
