@@ -784,7 +784,10 @@ The image binds `0.0.0.0` inside the container (the host controls exposure with
 `-p`) and runs as an unprivileged user. If you map a different host port, for
 example `-p 9000:8080`, add `-e ALLOWED_HOSTS=localhost:9000`. Otherwise the
 server refuses requests to `localhost:9000` with `421`. The `421` answer names
-the refused `Host`, so you can see what to add to `ALLOWED_HOSTS`.
+the refused `Host`, so you can see what to add to `ALLOWED_HOSTS`. The server
+also logs each refused `Host` once, at every log level (up to 100 values). An
+`ALLOWED_HOSTS` entry is a host, not a URL: the server warns at startup about an
+entry with a scheme (`https://`) or a path, because it never matches.
 
 ### Sign in with HydraDB (OAuth)
 

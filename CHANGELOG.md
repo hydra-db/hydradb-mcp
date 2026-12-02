@@ -34,7 +34,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no advice. An error with another status, or with no status, is passed on
   unchanged.
 - A request with a Host that is not allowed gets a 421 that names the refused
-  Host and the `ALLOWED_HOSTS` setting, not only "Misdirected request".
+  Host (cut at 200 characters, with `…`) and the `ALLOWED_HOSTS` setting, not
+  only "Misdirected request". For a Host with a port it says to add the host
+  and port; for a Host with no port it says to add the host as sent. A request
+  with no Host header gets "the request has no Host header". The allowed
+  values are never listed.
+- The HTTP server logs one line for each distinct refused Host, at every log
+  level, for the first 100 values. The line names the Host and
+  `ALLOWED_HOSTS`, never the allowed values.
+- The HTTP server warns at startup about an `ALLOWED_HOSTS` entry with a
+  scheme or a path (for example `https://mcp.example.com`), because such an
+  entry never matches a Host header.
 
 ### Changed
 

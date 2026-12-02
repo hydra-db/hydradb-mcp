@@ -150,6 +150,13 @@ const JSONRPC_BAD_REQUEST = -32602;
 const JSONRPC_INTERNAL_ERROR = -32603;
 const JSONRPC_MISDIRECTED = -32000;
 
+/** Longest Host value a 421 answer or log line repeats. */
+const MAX_SHOWN_HOST = 200;
+/** How many distinct refused Host values the server logs at every log level. */
+const MAX_LOGGED_REFUSED_HOSTS = 100;
+/** A Host with a port: `name:8080` or `[::1]:8080`, not a bare IPv6 `[::1]`. */
+const HOST_HAS_PORT = /:\d+$/;
+
 /**
  * Build the Express app for the HTTP transport.
  *
@@ -182,25 +189,44 @@ export function createHttpApp(config: HttpServerConfig): Express {
 	// check is the operator's ALLOWED_HOSTS plus loopback; a hosted deployment
 	// adds its public hostname. 421 Misdirected Request is the status for "this
 	// server does not answer to that authority".
+	// One stderr line per distinct refused Host, at every log level, so the
+	// operator sees what to add to ALLOWED_HOSTS. The Set is capped, so a
+	// scanner that sends many Host values cannot flood the log.
+	const loggedRefusedHosts = new Set<string>();
+
 	app.use((req, res, next) => {
 		const host = req.headers.host;
 		if (!host || !allowedHosts.has(host.toLowerCase())) {
-			logger.warn("rejected request with disallowed Host header", {
-				host,
-				path: req.path,
-			});
 			// Names the refused Host (the client sent it, so it is no secret) and
 			// the setting to change. The allowlist itself is not listed.
-			const refused = host ? `Host ${JSON.stringify(host.slice(0, 200))} is` : "A request with no Host header is";
-			res
-				.status(421)
-				.json(
-					jsonRpcError(
-						JSONRPC_MISDIRECTED,
-						`Misdirected request: ${refused} not in this server's ALLOWED_HOSTS. ` +
-							"If you run this server, add the host and port that clients use to ALLOWED_HOSTS.",
-					),
+			const shown = host ? JSON.stringify(host.length > MAX_SHOWN_HOST ? `${host.slice(0, MAX_SHOWN_HOST)}…` : host) : "";
+			const key = host?.toLowerCase() ?? "";
+
+			if (!loggedRefusedHosts.has(key) && loggedRefusedHosts.size < MAX_LOGGED_REFUSED_HOSTS) {
+				loggedRefusedHosts.add(key);
+				banner(
+					host
+						? `Refused a request with Host ${shown}: it is not in ALLOWED_HOSTS. Each refused Host is logged once.`
+						: "Refused a request with no Host header. This is logged once.",
 				);
+			} else {
+				logger.warn("rejected request with disallowed Host header", {
+					host,
+					path: req.path,
+				});
+			}
+
+			let message: string;
+			if (!host) {
+				message = "Misdirected request: the request has no Host header.";
+			} else if (HOST_HAS_PORT.test(host)) {
+				message = `Misdirected request: Host ${shown} is not in this server's ALLOWED_HOSTS. ` +
+					"If you run this server, add this host and port to ALLOWED_HOSTS.";
+			} else {
+				message = `Misdirected request: Host ${shown} is not in this server's ALLOWED_HOSTS. ` +
+					"If you run this server, add this host to ALLOWED_HOSTS as sent, with no port.";
+			}
+			res.status(421).json(jsonRpcError(JSONRPC_MISDIRECTED, message));
 			return;
 		}
 		next();
@@ -497,6 +523,14 @@ export function createHttpApp(config: HttpServerConfig): Express {
 			`WARNING: BIND_ADDRESS=${bindAddress} exposes the server on all network interfaces — ` +
 				"set ALLOWED_HOSTS/ALLOWED_ORIGINS and put it behind TLS. See SECURITY.md.",
 		);
+	}
+	for (const entry of allowedHosts) {
+		if (entry.includes("/")) {
+			banner(
+				`WARNING: ALLOWED_HOSTS entry ${JSON.stringify(entry)} has a scheme or a path, so it never ` +
+					'matches a Host header. Use the host only, for example "mcp.example.com".',
+			);
+		}
 	}
 	if (allowsAllOrigins) {
 		banner('WARNING: ALLOWED_ORIGINS contains "*" — any website may call this server. See SECURITY.md.');
