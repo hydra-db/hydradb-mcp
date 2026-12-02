@@ -5,7 +5,10 @@
 // argument this command does not know never stops the server: it prints one
 // line to stderr and starts the stdio server, as before. stdout stays free for
 // JSON-RPC in stdio mode. Only `--help` and `--version` exit, and they exit
-// before any server starts.
+// before any server starts. They count only as the first argument (or the
+// first after `http`), so a client config that passes `-v` for "verbose" or
+// `http -h 0.0.0.0` does not stop the server. A leading `--`, which
+// `npx ... -- http` passes through, is dropped.
 
 /** What the command does for one argument list. `warning` goes to stderr. */
 export type CliAction =
@@ -15,11 +18,15 @@ export type CliAction =
 	| { kind: "http"; warning?: string };
 
 export const USAGE = `Usage: hydradb-mcp [http]
+       npx -y @hydradb/mcp [http]
 
   hydradb-mcp            Start the stdio MCP server (what MCP clients run).
   hydradb-mcp http       Start the HTTP MCP server.
+                         With npx: npx -y @hydradb/mcp http
   hydradb-mcp --help     Show this help (also -h).
-  hydradb-mcp --version  Show the version (also -v).
+  hydradb-mcp --version  Show the version (also -v or -V).
+
+--help and --version count only as the first argument, or the first after "http".
 
 Settings come from environment variables, not from arguments:
   stdio: HYDRADB_API_KEY, HYDRADB_DATABASE, HYDRADB_COLLECTION, ...
@@ -40,8 +47,28 @@ const HTTP_FLAG_ENV = new Map([
 	["--allowed-origins", "ALLOWED_ORIGINS"],
 ]);
 
+const HELP = new Set(["--help", "-h"]);
+const VERSION = new Set(["--version", "-v", "-V"]);
+
+/** Longest env value a hint repeats. */
+const MAX_HINT_VALUE = 64;
+
 function quoted(args: readonly string[]): string {
-	return args.map((arg) => JSON.stringify(arg)).join(" ");
+	// JSON escapes control characters but not the two Unicode line separators.
+	return args.map((arg) => JSON.stringify(arg).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029")).join(" ");
+}
+
+/**
+ * "use PORT=9000", with the value on one line: control characters are dropped
+ * and a long value is cut, so the warning stays one line.
+ */
+function hint(env: string, value: string): string {
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this removes.
+	const clean = value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, "");
+
+	if (clean === "") return `set ${env}`;
+
+	return `use ${env}=${clean.length > MAX_HINT_VALUE ? `${clean.slice(0, MAX_HINT_VALUE)}…` : clean}`;
 }
 
 /** "use PORT=9000" for each `--port 9000` / `--port=9000` in `args`. */
@@ -57,17 +84,20 @@ function envHints(args: readonly string[]): string[] {
 		const value = inline ?? args[i + 1];
 
 		if (inline === undefined && value !== undefined) i++;
-		hints.push(value === undefined || value.startsWith("-") ? `set ${env}` : `use ${env}=${value}`);
+		hints.push(value === undefined || value.startsWith("-") ? `set ${env}` : hint(env, value));
 	}
 
 	return hints;
 }
 
 /** Decide what to run for the arguments after the command name. */
-export function parseCliArgs(args: readonly string[]): CliAction {
-	if (args.some((arg) => arg === "--help" || arg === "-h")) return { kind: "help" };
+export function parseCliArgs(argv: readonly string[]): CliAction {
+	const args = argv[0] === "--" ? argv.slice(1) : argv;
+	const first = args[0] === "http" ? args[1] : args[0];
 
-	if (args.some((arg) => arg === "--version" || arg === "-v")) return { kind: "version" };
+	if (first !== undefined && HELP.has(first)) return { kind: "help" };
+
+	if (first !== undefined && VERSION.has(first)) return { kind: "version" };
 
 	if (args[0] === "http") {
 		const extra = args.slice(1);

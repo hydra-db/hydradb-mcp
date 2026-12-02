@@ -17,16 +17,42 @@ test("http alone starts the HTTP server with no warning", () => {
 	assert.deepEqual(parseCliArgs(["http"]), { kind: "http" });
 });
 
-test("--help and -h print usage, wherever they appear", () => {
-	for (const args of [["--help"], ["-h"], ["http", "--help"], ["htpp", "-h"]]) {
+test("--help and -h print usage as the first argument, or the first after http", () => {
+	for (const args of [["--help"], ["-h"], ["http", "--help"], ["http", "-h"], ["--", "--help"], ["--help", "x"]]) {
 		assert.deepEqual(parseCliArgs(args), { kind: "help" }, args.join(" "));
 	}
 });
 
-test("--version and -v print the version, wherever they appear", () => {
-	for (const args of [["--version"], ["-v"], ["http", "--version"]]) {
+test("--version, -v and -V print the version as the first argument, or the first after http", () => {
+	for (const args of [["--version"], ["-v"], ["-V"], ["http", "--version"], ["http", "-V"], ["--", "-v"]]) {
 		assert.deepEqual(parseCliArgs(args), { kind: "version" }, args.join(" "));
 	}
+});
+
+test("--help and --version later in the list are unknown arguments, not exits", () => {
+	for (const args of [["htpp", "-h"], ["x", "--version"], ["stdio", "-v"]]) {
+		const action = parseCliArgs(args);
+
+		assert.equal(action.kind, "stdio", args.join(" "));
+		assert.match(action.kind === "stdio" ? (action.warning ?? "") : "", /^hydradb-mcp: unknown arguments /, args.join(" "));
+	}
+
+	for (const args of [["http", "--port", "9000", "-v"], ["http", "x", "--help"]]) {
+		const action = parseCliArgs(args);
+
+		assert.equal(action.kind, "http", args.join(" "));
+		assert.match(action.kind === "http" ? (action.warning ?? "") : "", /^hydradb-mcp: ignoring /, args.join(" "));
+	}
+});
+
+test("a leading -- is dropped, so npx ... -- http starts the HTTP server", () => {
+	assert.deepEqual(parseCliArgs(["--", "http"]), { kind: "http" });
+	assert.deepEqual(parseCliArgs(["--"]), { kind: "stdio" });
+});
+
+test("the usage names both the command and the npx form", () => {
+	assert.match(USAGE, /hydradb-mcp http/);
+	assert.match(USAGE, /npx -y @hydradb\/mcp http/);
 });
 
 test("an unknown argument starts the stdio server with one warning line", () => {
@@ -47,6 +73,16 @@ test("an unknown argument starts the stdio server with one warning line", () => 
 	}
 });
 
+test("an env hint value stays on one line and is cut when long", () => {
+	const action = parseCliArgs(["http", "--port", `9000\n\u001b[31mRED\r\u2028${"x".repeat(100)}`]);
+	const warning = action.kind === "http" ? (action.warning ?? "") : "";
+
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: the test looks for control characters.
+	assert.doesNotMatch(warning, /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/);
+	// The cleaned value is cut at 64 characters: "9000[31mRED" and 53 x.
+	assert.match(warning, /\(use PORT=9000\[31mREDx{53}…\)/);
+});
+
 test("http with extra arguments starts HTTP and names the env var to use", () => {
 	const cases: [string[], RegExp][] = [
 		[["--port", "9000"], /use PORT=9000/],
@@ -55,6 +91,8 @@ test("http with extra arguments starts HTTP and names the env var to use", () =>
 		[["--host", "0.0.0.0"], /use BIND_ADDRESS=0\.0\.0\.0/],
 		[["--allowed-hosts", "mcp.example.com"], /use ALLOWED_HOSTS=mcp\.example\.com/],
 		[["--port"], /set PORT/],
+		[["--port="], /set PORT/],
+		[["--port", "\u001b\n"], /set PORT/],
 		[["extra"], /reads its options from environment variables\. Run/],
 	];
 

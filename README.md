@@ -678,10 +678,12 @@ To partition data, set the `HYDRADB_COLLECTION` environment variable:
 | `hydradb-mcp` | Starts the stdio server. It prints nothing and waits for an MCP client on stdin. |
 | `hydradb-mcp http` | Starts the HTTP server. See [Remote / hosted server](#remote--hosted-server). |
 | `hydradb-mcp --help` (or `-h`) | Prints usage and exits. |
-| `hydradb-mcp --version` (or `-v`) | Prints the version and exits. |
+| `hydradb-mcp --version` (or `-v`, `-V`) | Prints the version and exits. |
 
 With npx, put the argument after the package: `npx -y @hydradb/mcp --version`.
-The server reads its settings from environment variables only. An argument it
+`--help` and `--version` count only as the first argument, or the first after
+`http`. Anywhere else they are unknown arguments. A leading `--` is ignored, so
+`npx -y @hydradb/mcp -- http` also starts the HTTP server. The server reads its settings from environment variables only. An argument it
 does not know prints one line to stderr, and the stdio server starts anyway, so
 a client config does not break. `hydradb-mcp http --port 9000` prints a warning
 and listens on `PORT` (default `8080`). Set `PORT=9000` instead.

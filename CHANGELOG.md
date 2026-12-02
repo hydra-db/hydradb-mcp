@@ -12,7 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `hydradb-mcp --help` (or `-h`) prints usage, and `hydradb-mcp --version`
-  (or `-v`) prints the version. Both exit 0 before a server starts.
+  (or `-v`, `-V`) prints the version. Both exit 0 before a server starts.
+  They count only as the first argument, or the first after `http`. Anywhere
+  else they are unknown arguments. A leading `--` (as in
+  `npx -y @hydradb/mcp -- http`) is ignored.
 
 ### Fixed
 
@@ -45,7 +48,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   printed nothing. stdout stays JSON-RPC only.
 - `hydradb-mcp http` with more arguments prints one line to stderr that
   names the env var to use (`--port 9000`: use `PORT=9000`), then starts the
-  HTTP server. Options still come only from env vars.
+  HTTP server. Options still come only from env vars. The value in that hint
+  has control characters removed and is cut at 64 characters, so the warning
+  stays one line.
 
 ## [1.9.3] - 2026-11-28
 
