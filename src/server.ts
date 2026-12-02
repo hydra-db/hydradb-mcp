@@ -619,6 +619,19 @@ function collectionNamesOf(res: unknown): string[] | null {
 	return listed as string[];
 }
 
+/** The API's wording when a key's scope does not cover the route it called. */
+const SCOPE_DENIED = /scope does not permit/i;
+
+/** The part of a v2 error envelope that says why the request was refused. */
+const errorEnvelopeSchema = z.object({ error: z.object({ message: z.string().min(1) }) });
+
+/** End `text` with one full stop, so a sentence can follow it. */
+function sentence(text: string): string {
+	const trimmed = text.trimEnd();
+
+	return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+}
+
 export function createHydraDBServer(
 	hydraOverride?: HydraDB,
 	/**
@@ -2987,19 +3000,37 @@ export function createHydraDBServer(
 		};
 	}
 
+	/**
+	 * Run a database write, adding write-permission guidance to a 403 only
+	 * when the API's own answer does not rule it out.
+	 *
+	 * The API answers 403 FORBIDDEN for more than one reason: a key whose scope
+	 * does not cover the route, and a plan that allows no further database.
+	 * Every 403 used to be explained as a read-only credential, which sent a
+	 * plan-limited user to reissue a key that was fine. The API's code and
+	 * message are already in `error.message`; when they explain the refusal
+	 * they are the whole answer.
+	 */
 	async function databaseWrite<T>(run: () => Promise<T>): Promise<T> {
 		try {
 			return await run();
 		} catch (error) {
-			if (error instanceof HydraWrapperError && error.status === 403) {
+			if (!(error instanceof HydraWrapperError) || error.status !== 403) throw error;
+
+			if (SCOPE_DENIED.test(error.message)) {
 				throw new Error(
-					`${error.message}. This operation requires database write permission. ` +
+					`${sentence(error.message)} This operation requires database write permission. ` +
 					"Read-only credentials cannot perform it; verify this credential's permissions " +
 					"or reconnect with write permission.",
 				);
 			}
 
-			throw error;
+			if (errorEnvelopeSchema.safeParse(error.body).success) throw error;
+
+			throw new Error(
+				`${sentence(error.message)} The API gave no reason. If this credential is read-only, ` +
+				"it cannot perform database writes; verify its permissions or reconnect with write permission.",
+			);
 		}
 	}
 
