@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
-import { createServer } from "node:net";
+import { type AddressInfo, createServer } from "node:net";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -81,6 +81,7 @@ function run(args: string[], env: Record<string, string> = {}): Run {
 		stdio: ["pipe", "pipe", "pipe"],
 		env: { PATH: process.env.PATH ?? "", ...env },
 	});
+
 	let stdout = "";
 	let stderr = "";
 
@@ -151,8 +152,8 @@ function freePort(): Promise<number> {
 
 		server.on("error", reject);
 		server.listen(0, "127.0.0.1", () => {
-			const address = server.address();
-			const port = typeof address === "object" && address ? address.port : 0;
+			// SAFETY: a TCP server that is listening has an AddressInfo address.
+			const { port } = server.address() as AddressInfo;
 
 			server.close(() => resolve(port));
 		});

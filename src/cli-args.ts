@@ -30,15 +30,15 @@ Docs: https://github.com/hydra-db/hydradb-mcp#readme
 `;
 
 /** HTTP options people try to pass as flags, and the env var that sets each. */
-const HTTP_FLAG_ENV: Record<string, string> = {
-	"--port": "PORT",
-	"-p": "PORT",
-	"--host": "BIND_ADDRESS",
-	"--bind": "BIND_ADDRESS",
-	"--bind-address": "BIND_ADDRESS",
-	"--allowed-hosts": "ALLOWED_HOSTS",
-	"--allowed-origins": "ALLOWED_ORIGINS",
-};
+const HTTP_FLAG_ENV = new Map([
+	["--port", "PORT"],
+	["-p", "PORT"],
+	["--host", "BIND_ADDRESS"],
+	["--bind", "BIND_ADDRESS"],
+	["--bind-address", "BIND_ADDRESS"],
+	["--allowed-hosts", "ALLOWED_HOSTS"],
+	["--allowed-origins", "ALLOWED_ORIGINS"],
+]);
 
 function quoted(args: readonly string[]): string {
 	return args.map((arg) => JSON.stringify(arg)).join(" ");
@@ -50,7 +50,7 @@ function envHints(args: readonly string[]): string[] {
 
 	for (let i = 0; i < args.length; i++) {
 		const [flag, inline] = args[i].split(/=(.*)/s, 2);
-		const env = HTTP_FLAG_ENV[flag];
+		const env = HTTP_FLAG_ENV.get(flag);
 
 		if (!env) continue;
 
@@ -66,6 +66,7 @@ function envHints(args: readonly string[]): string[] {
 /** Decide what to run for the arguments after the command name. */
 export function parseCliArgs(args: readonly string[]): CliAction {
 	if (args.some((arg) => arg === "--help" || arg === "-h")) return { kind: "help" };
+
 	if (args.some((arg) => arg === "--version" || arg === "-v")) return { kind: "version" };
 
 	if (args[0] === "http") {
