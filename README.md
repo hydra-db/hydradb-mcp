@@ -7,6 +7,14 @@ Run it two ways, same tools either way:
 - **Local (stdio)** — each client starts the server with `npx -y @hydradb/mcp`. No server to operate; credentials live in the client's config. This is the default and everything below the [Configuration](#configuration) section documents it.
 - **Remote (HTTP)** — one hosted process behind a URL like `https://mcp.hydradb.com` that many clients point at, with nothing to install. See [**Remote / hosted server**](#remote--hosted-server).
 
+### Upgrading from 1.9.x or older
+
+- **`@hydradb/mcp`, `@latest` or a `@^1.x` range (for example `@^1.1.0`)**: restart your MCP client. npx then gets 1.10.0 or later. You do not change the config.
+- **A pin to a version from 1.2.2 to 1.9.3** (for example `@hydradb/mcp@1.9.3`): change the pin to `1.10.0` or later, then restart your client. These versions stop with `npm error could not determine executable to run`.
+- **`hydradb-mcp-http`**: this command is removed in 1.10.0. Use `hydradb-mcp http`, or `npx -y @hydradb/mcp http`. The old command did not start a server.
+
+If a client still fails after the upgrade, see [Troubleshooting](#troubleshooting).
+
 ## Available Tools
 
 | Tool | What it does |
@@ -554,7 +562,7 @@ Checks whether ingested sources have finished indexing.
 | `HYDRADB_GRAPH_COLLECTION` | Default graph collection | `default` |
 | `HYDRADB_MCP_GRAPH_TOOLS` | Register the graph tools (`0` withholds them) | *on* |
 | `HYDRADB_MCP_CONNECTOR_TOOLS` | Register the connector tools (`0` withholds them) | *on* |
-| `HYDRADB_OAUTH_ISSUER` | Authorization server and connector-completion dashboard origin | `https://app.hydradb.com` for connector links |
+| `HYDRADB_OAUTH_ISSUER` | Dashboard origin for connector completion links. In the HTTP server it is also one of the three [OAuth](#sign-in-with-hydradb-oauth) settings: OAuth turns on when all three are set, and the server warns at startup (OAuth stays off) when the other two are missing | `https://app.hydradb.com` for connector links |
 | `HYDRADB_MCP_DATABASE_TOOLS` | Register the database management tools (`0` withholds them) | *on* |
 
 #### Timeouts, retries and cancellation
@@ -663,6 +671,21 @@ To partition data, set the `HYDRADB_COLLECTION` environment variable:
 }
 ```
 
+### Command line
+
+| Command | What it does |
+| --- | --- |
+| `hydradb-mcp` | Starts the stdio server. It prints nothing and waits for an MCP client on stdin. |
+| `hydradb-mcp http` | Starts the HTTP server. See [Remote / hosted server](#remote--hosted-server). |
+| `hydradb-mcp --help` (or `-h`) | Prints usage and exits. |
+| `hydradb-mcp --version` (or `-v`) | Prints the version and exits. |
+
+With npx, put the argument after the package: `npx -y @hydradb/mcp --version`.
+The server reads its settings from environment variables only. An argument it
+does not know prints one line to stderr, and the stdio server starts anyway, so
+a client config does not break. `hydradb-mcp http --port 9000` prints a warning
+and listens on `PORT` (default `8080`). Set `PORT=9000` instead.
+
 ## Remote / hosted server
 
 Everything above spawns the server locally over stdio. The same server also runs
@@ -727,10 +750,12 @@ from a request header.
 # Single-tenant: the server holds one account; clients send no credentials.
 HYDRADB_API_KEY=your-key HYDRADB_DATABASE=your-database npx -y @hydradb/mcp http
 # Multi-tenant: no account in the env; every client sends its own headers.
-BIND_ADDRESS=0.0.0.0 ALLOWED_HOSTS=mcp.hydradb.com npx -y @hydradb/mcp http
+BIND_ADDRESS=0.0.0.0 ALLOWED_HOSTS=mcp.example.com npx -y @hydradb/mcp http
 ```
 
-`hydradb-mcp http` is the same command after `npm install -g @hydradb/mcp`.
+Replace `mcp.example.com` with the hostname (and port, if not 80 or 443) that
+your clients use to reach your server. `hydradb-mcp http` is the same command
+after `npm install -g @hydradb/mcp`.
 
 **From a clone:**
 
@@ -739,7 +764,7 @@ npm ci && npm run build
 # Single-tenant: the server holds one account; clients send no credentials.
 HYDRADB_API_KEY=your-key HYDRADB_DATABASE=your-database npm run start:http
 # Multi-tenant: no account in the env; every client sends its own headers.
-BIND_ADDRESS=0.0.0.0 ALLOWED_HOSTS=mcp.hydradb.com npm run start:http
+BIND_ADDRESS=0.0.0.0 ALLOWED_HOSTS=mcp.example.com npm run start:http
 ```
 
 **Docker:**
@@ -749,14 +774,15 @@ docker build -t hydradb-mcp .
 # Single-tenant
 docker run -p 8080:8080 -e HYDRADB_API_KEY=your-key -e HYDRADB_DATABASE=your-database hydradb-mcp
 # Multi-tenant (clients authenticate per request)
-docker run -p 8080:8080 -e ALLOWED_HOSTS=mcp.hydradb.com hydradb-mcp
+docker run -p 8080:8080 -e ALLOWED_HOSTS=mcp.example.com hydradb-mcp
 ```
 
 The primary MCP endpoint is `/` (with `/mcp` supported as an alias); `GET /health` is an unauthenticated liveness probe.
 The image binds `0.0.0.0` inside the container (the host controls exposure with
 `-p`) and runs as an unprivileged user. If you map a different host port, for
 example `-p 9000:8080`, add `-e ALLOWED_HOSTS=localhost:9000`. Otherwise the
-server refuses requests to `localhost:9000` with `421`.
+server refuses requests to `localhost:9000` with `421`. The `421` answer names
+the refused `Host`, so you can see what to add to `ALLOWED_HOSTS`.
 
 ### Sign in with HydraDB (OAuth)
 
@@ -895,7 +921,9 @@ RUN_LIVE_TESTS=true HYDRADB_API_KEY=your-key HYDRADB_DATABASE=your-database npm 
 - **API Key Issues**: Ensure `HYDRADB_API_KEY` is set correctly
 - **Connection Errors**: Check your internet connection and API key validity
 - **Tool Not Found**: Make sure the package is installed and the command path is correct
-- **`npm error could not determine executable to run`**: versions 1.2.2 to 1.9.3 do not start with `npx -y @hydradb/mcp`. Use 1.10.0 or later, or name the command: `npx -y -p @hydradb/mcp hydradb-mcp`
+- **`npm error could not determine executable to run`**: versions 1.2.2 to 1.9.3 do not start with `npx -y @hydradb/mcp`. Use 1.10.0 or later, or name the command: `npx -y -p @hydradb/mcp hydradb-mcp`. See [Upgrading from 1.9.x or older](#upgrading-from-19x-or-older).
+- **The same error after you upgrade to 1.10.0**: npx can run a copy from its cache. Clear the npx cache with `npx clear-npx-cache`, or delete `~/.npm/_npx` (on Windows, `%LocalAppData%\npm-cache\_npx`), then restart your client. If your npm config sets `prefer-offline` (or `offline`), for example in `~/.npmrc`, npm also reuses its cached package list, which still names the old version. Run `npx -y --prefer-online @hydradb/mcp@latest` once, or `npm cache clean --force`.
+- **`hydradb-mcp-http: command not found`**: the command is removed in 1.10.0. Use `hydradb-mcp http`.
 - **Debug Logging**: Set `HYDRADB_LOG_LEVEL=DEBUG` for verbose output
 
 ## Contributing / Developer Setup
