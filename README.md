@@ -4,7 +4,7 @@ MCP (Model Context Protocol) server for [Hydra DB](https://hydradb.com), the sta
 
 Run it two ways, same tools either way:
 
-- **Local (stdio)** — the `npx @hydradb/mcp` binary each client spawns. No server to operate; credentials live in the client's config. This is the default and everything below the [Configuration](#configuration) section documents it.
+- **Local (stdio)** — each client starts the server with `npx -y @hydradb/mcp`. No server to operate; credentials live in the client's config. This is the default and everything below the [Configuration](#configuration) section documents it.
 - **Remote (HTTP)** — one hosted process behind a URL like `https://mcp.hydradb.com` that many clients point at, with nothing to install. See [**Remote / hosted server**](#remote--hosted-server).
 
 ## Available Tools
@@ -266,6 +266,9 @@ items and sends one API request. Batch text has an 8 MiB total UTF-8 limit.
 | `graph` | object | No | Caller-supplied `entities` and `relations`; MCP keys it by the item id |
 | `observation_date` | string | No | When the fact was true, as `YYYY-MM-DD` (e.g. `2026-07-04`), vs when it was stored |
 | `user_name` | string | No | What to call the user, used with `turns` (default: `User`) |
+| `relations` | object | No | Knowledge only. Links to other sources, as `{ids: [source_id], properties?: {...}}` |
+| `evidence_kind` | string | No | Knowledge only. Where the content comes from: `assertion`, `record`, `said`, `done`, `third_party`, or `inferred` |
+| `evidence_subject` | string | No | Knowledge only. A stable handle for the entity that the document describes, for example `user:kiran@acme.com` |
 
 \* Combining any input modes is an error. Each single item or `items` entry requires
 exactly one of `text` or `turns`. Knowledge items require `text`.
@@ -665,8 +668,8 @@ To partition data, set the `HYDRADB_COLLECTION` environment variable:
 Everything above spawns the server locally over stdio. The same server also runs
 as a long-lived **HTTP endpoint** that many clients reach at one URL — nothing to
 install or update per user. This is what powers a hosted deployment like
-`https://mcp.hydradb.com`, and what you run yourself with `npm run start:http`
-or the Docker image.
+`https://mcp.hydradb.com`, and what you run yourself with `npx -y @hydradb/mcp http`,
+`npm run start:http`, or the Docker image.
 
 The tool surface is identical; only how a client connects and authenticates
 changes.
@@ -718,7 +721,18 @@ from a request header.
 
 ### Run the HTTP server
 
-**Node:**
+**npx** (no clone, no global install):
+
+```bash
+# Single-tenant: the server holds one account; clients send no credentials.
+HYDRADB_API_KEY=your-key HYDRADB_DATABASE=your-database npx -y @hydradb/mcp http
+# Multi-tenant: no account in the env; every client sends its own headers.
+BIND_ADDRESS=0.0.0.0 ALLOWED_HOSTS=mcp.hydradb.com npx -y @hydradb/mcp http
+```
+
+`hydradb-mcp http` is the same command after `npm install -g @hydradb/mcp`.
+
+**From a clone:**
 
 ```bash
 npm ci && npm run build
@@ -740,7 +754,9 @@ docker run -p 8080:8080 -e ALLOWED_HOSTS=mcp.hydradb.com hydradb-mcp
 
 The primary MCP endpoint is `/` (with `/mcp` supported as an alias); `GET /health` is an unauthenticated liveness probe.
 The image binds `0.0.0.0` inside the container (the host controls exposure with
-`-p`) and runs as an unprivileged user.
+`-p`) and runs as an unprivileged user. If you map a different host port, for
+example `-p 9000:8080`, add `-e ALLOWED_HOSTS=localhost:9000`. Otherwise the
+server refuses requests to `localhost:9000` with `421`.
 
 ### Sign in with HydraDB (OAuth)
 
@@ -807,7 +823,7 @@ also apply — as the single-tenant default and as operator settings.
 | --- | --- | --- |
 | `PORT` | Port to listen on | `8080` |
 | `BIND_ADDRESS` | Interface to bind (`0.0.0.0` to accept off-host) | `127.0.0.1` |
-| `ALLOWED_HOSTS` | Extra `Host` headers to accept (comma-separated); loopback always allowed | *(loopback only)* |
+| `ALLOWED_HOSTS` | Extra `Host` headers to accept (comma-separated). `localhost`, `127.0.0.1` and `[::1]` are always allowed, with no port or with `PORT` | *(loopback only)* |
 | `ALLOWED_ORIGINS` | CORS origins for browser clients (comma-separated; `*` allows any) | *(none)* |
 | `TRUST_PROXY` | Express `trust proxy` when behind a reverse proxy: a hop count, `true`, or a subnet preset (`loopback`) | *off* |
 
@@ -848,7 +864,7 @@ npm run build
 HYDRADB_API_KEY=your-key HYDRADB_DATABASE=your-database npm start
 ```
 
-For development with auto-reload:
+To run from the TypeScript source, with no build step:
 
 ```bash
 HYDRADB_API_KEY=your-key HYDRADB_DATABASE=your-database npm run dev
@@ -879,6 +895,7 @@ RUN_LIVE_TESTS=true HYDRADB_API_KEY=your-key HYDRADB_DATABASE=your-database npm 
 - **API Key Issues**: Ensure `HYDRADB_API_KEY` is set correctly
 - **Connection Errors**: Check your internet connection and API key validity
 - **Tool Not Found**: Make sure the package is installed and the command path is correct
+- **`npm error could not determine executable to run`**: versions 1.2.2 to 1.9.3 do not start with `npx -y @hydradb/mcp`. Use a later version, or name the command: `npx -y -p @hydradb/mcp hydradb-mcp`
 - **Debug Logging**: Set `HYDRADB_LOG_LEVEL=DEBUG` for verbose output
 
 ## Contributing / Developer Setup
@@ -886,15 +903,21 @@ RUN_LIVE_TESTS=true HYDRADB_API_KEY=your-key HYDRADB_DATABASE=your-database npm 
 Get up and running quickly with the bootstrap script:
 
 ```bash
-git clone https://github.com/usecortex/hydradb-mcp.git
+git clone https://github.com/hydra-db/hydradb-mcp.git
 cd hydradb-mcp
 make bootstrap
 ```
 
-This will install dependencies, build the project, and create a `.env` file from `.env.example`. Edit `.env` with your HydraDB credentials, then:
+This installs dependencies, builds the project, and creates a `.env` file from `.env.example`. Edit `.env` with your HydraDB credentials. The server does not read `.env` itself, so load it into your shell first:
 
 ```bash
-make dev          # Start MCP server in dev mode (auto-reload)
+set -a; . ./.env; set +a
+```
+
+Then:
+
+```bash
+make dev          # Start the stdio server from the TypeScript source
 make test         # Run unit tests
 make test-all     # Run unit + integration tests
 make check-types  # Type-check without emitting

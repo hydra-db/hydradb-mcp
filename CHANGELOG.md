@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `npx -y @hydradb/mcp` starts the server again. From 1.2.2 to 1.9.3 the
+  package had two commands, `hydradb-mcp` and `hydradb-mcp-http`, and npx
+  stopped with "could not determine executable to run". Every documented
+  client config used this form, including `@latest` and `@^1.1.0`.
+
+### Changed
+
+- `hydradb-mcp` is now the only command. `hydradb-mcp http` (or
+  `npx -y @hydradb/mcp http`) starts the HTTP server.
+- Removed the `hydradb-mcp-http` command. It never started a server: it
+  exited 0 with no output and no listener. `node dist/http.js`, the Docker
+  image and `npm run start:http` do not change.
+
 ## [1.9.3] - 2026-11-28
 
 ### Changed
