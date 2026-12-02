@@ -10,7 +10,8 @@ jobs:
     name: Publish package to npm
     runs-on: ubuntu-latest
     # The npx smoke installs from the registry. A hang must not hold the
-    # publish for the 6-hour default.
+    # publish for the 6-hour default. smoke-npx stops itself within 9 minutes
+    # (see its TIMEOUT_MS), well inside this cap.
     timeout-minutes: 15
 
     steps:

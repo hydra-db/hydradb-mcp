@@ -28,11 +28,16 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const TIMEOUT_MS = 180_000;
-
 // No step may wait forever: a hung `npm pack` or a server that accepts a
 // connection and never answers would otherwise block CI and the publish job.
-const PACK_TIMEOUT_MS = 120_000;
+// The worst case is the pack plus 5 steps (the HTTP step adds one last fetch):
+// 60 + 5 x 90 + 5 s = 515 s, under 9 minutes. The CI and publish jobs allow
+// 15 minutes, which leaves time for `npm ci` and the build, so a slow registry
+// fails here with this script's own message and not with the job timeout.
+// A normal run takes 10 to 40 s.
+const TIMEOUT_MS = 90_000;
+
+const PACK_TIMEOUT_MS = 60_000;
 
 const FETCH_TIMEOUT_MS = 5_000;
 
