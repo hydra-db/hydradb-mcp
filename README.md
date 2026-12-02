@@ -686,10 +686,11 @@ and listens on `PORT` (default `8080`). Set `PORT=9000` instead.
 
 1. **If you ever ran `npm install -g @hydradb/mcp`, do this first.** Run
    `npm install -g @hydradb/mcp@latest`, or remove the global copy with
-   `npm uninstall -g @hydradb/mcp`. When a global copy is installed, npx runs
-   it and does not download a new version. So without this step,
-   `npx -y @hydradb/mcp` and `hydradb-mcp` keep running the old version. To
-   check, run `npx -y @hydradb/mcp --version`. It must print `1.10.0` or later.
+   `npm uninstall -g @hydradb/mcp`. When a global copy is installed,
+   `npx -y @hydradb/mcp` and a range such as `@^1.1.0` run that copy and do
+   not download a new version. So without this step, they and `hydradb-mcp`
+   keep running the old version. To check, run
+   `npx -y @hydradb/mcp --version`. It must print `1.10.0` or later.
 2. **Your config uses `@hydradb/mcp`, `@latest` or a caret range (for example
    `@^1.1.0`)**: restart your MCP client. npx then gets 1.10.0 or later. You do
    not change the config.
