@@ -16,7 +16,8 @@
  * command lines:
  *   - `npx -y <tarball>`: the stdio server answers initialize and tools/list;
  *   - `npx -y -p <tarball> hydradb-mcp`: the same, by command name;
- *   - `npx -y <tarball> http`: the HTTP server answers GET /health with 200.
+ *   - `npx -y <tarball> http`: the HTTP server answers GET /health with 200;
+ *   - `npx -y <tarball> --version` and `--help`: print and exit 0.
  *
  * npm needs the registry to install the dependencies. No API key is needed:
  * the handshake, tools/list and /health do not call Hydra DB.
@@ -29,6 +30,12 @@ import { join } from "node:path";
 
 const TIMEOUT_MS = 180_000;
 
+// No step may wait forever: a hung `npm pack` or a server that accepts a
+// connection and never answers would otherwise block CI and the publish job.
+const PACK_TIMEOUT_MS = 120_000;
+
+const FETCH_TIMEOUT_MS = 5_000;
+
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
 
 function fail(message) {
@@ -36,7 +43,11 @@ function fail(message) {
 	process.exit(1);
 }
 
-if (!existsSync("dist/index.js")) fail("dist/index.js does not exist. Run the build first.");
+// The command npx runs is the bin target, not `main`. The bin map has one
+// entry (assert-pack-contents.mjs checks that).
+const [binTarget] = Object.values(pkg.bin ?? {});
+
+if (!binTarget || !existsSync(binTarget)) fail(`${binTarget} (the bin target) does not exist. Run the build first.`);
 
 const work = mkdtempSync(join(tmpdir(), "hydradb-mcp-npx-"));
 
@@ -57,6 +68,7 @@ const [packed] = JSON.parse(
 	execFileSync("npm", ["pack", "--json", "--pack-destination", work], {
 		encoding: "utf8",
 		stdio: ["ignore", "pipe", "inherit"],
+		timeout: PACK_TIMEOUT_MS,
 	}),
 );
 
@@ -95,6 +107,7 @@ function startNpx(args, extraEnv = {}) {
 		detached: true,
 		stdio: ["pipe", "pipe", "pipe"],
 		env: { ...childEnv, ...extraEnv },
+		timeout: TIMEOUT_MS,
 	});
 
 	running.add(child);
@@ -236,7 +249,9 @@ async function checkHttp(args) {
 
 	while (!exited && Date.now() < deadline) {
 		try {
-			const res = await fetch(`http://127.0.0.1:${port}/health`);
+			const res = await fetch(`http://127.0.0.1:${port}/health`, {
+				signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+			});
 
 			if (res.ok) {
 				child.removeAllListeners("exit");
@@ -247,7 +262,7 @@ async function checkHttp(args) {
 				return;
 			}
 		} catch {
-			// The server is not listening yet.
+			// The server is not listening yet, or this attempt timed out.
 		}
 
 		await new Promise((r) => setTimeout(r, 250));
@@ -262,6 +277,33 @@ await checkStdio(["-y", tarball]);
 await checkStdio(["-y", "-p", tarball, "hydradb-mcp"]);
 
 await checkHttp(["-y", tarball, "http"]);
+
+/** Run `npx -y <tarball> <flag>` and return its stdout; it must exit 0 by itself. */
+function runFlag(flag) {
+	const args = ["-y", tarball, flag];
+
+	try {
+		return execFileSync("npx", args, {
+			cwd: work,
+			encoding: "utf8",
+			env: childEnv,
+			stdio: ["ignore", "pipe", "pipe"],
+			timeout: TIMEOUT_MS,
+		});
+	} catch (error) {
+		fail(`${label(args)}: did not exit 0: ${error.message}\nstderr:\n${error.stderr ?? ""}`);
+	}
+}
+
+const version = runFlag("--version").trim();
+
+if (version !== pkg.version) fail(`${label(["-y", tarball, "--version"])} printed "${version}", not ${pkg.version}`);
+
+console.error(`[smoke-npx] OK: ${label(["-y", tarball, "--version"])} prints ${version}`);
+
+if (!runFlag("--help").startsWith("Usage: hydradb-mcp")) fail(`${label(["-y", tarball, "--help"])} printed no usage`);
+
+console.error(`[smoke-npx] OK: ${label(["-y", tarball, "--help"])} prints usage`);
 
 console.error("[smoke-npx] OK: all npx forms start the server");
 
