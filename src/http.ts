@@ -189,9 +189,18 @@ export function createHttpApp(config: HttpServerConfig): Express {
 				host,
 				path: req.path,
 			});
+			// Names the refused Host (the client sent it, so it is no secret) and
+			// the setting to change. The allowlist itself is not listed.
+			const refused = host ? `Host ${JSON.stringify(host.slice(0, 200))} is` : "A request with no Host header is";
 			res
 				.status(421)
-				.json(jsonRpcError(JSONRPC_MISDIRECTED, "Misdirected request"));
+				.json(
+					jsonRpcError(
+						JSONRPC_MISDIRECTED,
+						`Misdirected request: ${refused} not in this server's ALLOWED_HOSTS. ` +
+							"If you run this server, add the host and port that clients use to ALLOWED_HOSTS.",
+					),
+				);
 			return;
 		}
 		next();

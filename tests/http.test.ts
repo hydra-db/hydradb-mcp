@@ -81,7 +81,12 @@ test("GET /health returns ok on an allowed host", async () => {
 test("a disallowed Host header is refused with 421", async () => {
 	const res = await request("GET", "/health", { host: "evil.example.com" });
 	assert.equal(res.status, 421);
-	assert.equal(JSON.parse(res.body).error.message, "Misdirected request");
+	assert.equal(
+		JSON.parse(res.body).error.message,
+		'Misdirected request: Host "evil.example.com" is not in this server\'s ALLOWED_HOSTS. ' +
+			"If you run this server, add the host and port that clients use to ALLOWED_HOSTS.",
+	);
+	assert.doesNotMatch(res.body, /mcp\.hydradb\.com|127\.0\.0\.1/, "the allowlist is not listed");
 });
 
 test("the configured public host is accepted", async () => {
