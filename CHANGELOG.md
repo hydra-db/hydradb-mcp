@@ -27,13 +27,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `hydradb_database_create`, `hydradb_database_delete` and
   `hydradb_database_schema_update` no longer blame every 403 on a read-only
   key. A 403 whose message says the key's scope does not permit the operation
-  gets the write-permission advice. A 403 with an empty body (no body, an
-  empty string or `{}`) gets the 403 text and then the hint "If this credential is read-only, it
-  cannot perform database writes; verify its permissions or reconnect with
-  write permission." Any other 403, such as a plan limit, a firewall's plain
-  text or a proxy's HTML page, is shown as the API or proxy answered it, with
-  no advice. An error with another status, or with no status, is passed on
-  unchanged.
+  gets the write-permission advice. On delete and schema update, a 403 with
+  an empty body (no body, `null`, a whitespace-only string or `{}`) gets the
+  403 text and then the hint "If this credential is read-only, it cannot
+  perform database writes; verify its permissions or reconnect with write
+  permission." On create, the SDK turns an empty 403 into an error with no
+  status, which is passed on unchanged. Any other 403, such as a plan limit,
+  a firewall's plain text or a proxy's HTML page, is shown as the API or
+  proxy answered it, with no advice. An error with another status, or with no
+  status, is passed on unchanged.
 - A request with a Host that is not allowed gets a 421 that names the refused
   Host (cut at 200 characters, with `…`) and the `ALLOWED_HOSTS` setting, not
   only "Misdirected request". For a Host with a port it says to add the host

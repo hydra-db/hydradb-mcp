@@ -192,8 +192,10 @@ settings are `max_length`, `enable_match`, `enable_dense_embedding`, and
 After `hydradb_database_create` accepts a request, call
 `hydradb_database_readiness` until the database is ready. A 403 from a write
 tool shows the API's reason, for example a plan limit. When the reason is that
-the key's scope does not permit the write, or when the 403 has no body, the tool
-adds that read-only credentials cannot perform database writes.
+the key's scope does not permit the write, the tool adds that read-only
+credentials cannot perform database writes. When the 403 has no body, delete and
+schema update add the same hint. On create, the SDK turns an empty 403 into an
+error with no status, which is passed on unchanged.
 
 To turn the database management tools off entirely:
 
@@ -677,9 +679,10 @@ To partition data, set the `HYDRADB_COLLECTION` environment variable:
 With npx, put the argument after the package: `npx -y @hydradb/mcp --version`.
 `--help` and `--version` count only as the first argument, or the first after
 `http`. Anywhere else they are unknown arguments. A leading `--` is ignored, so
-`npx -y @hydradb/mcp -- http` also starts the HTTP server. The server reads its settings from environment variables only. An argument it
-does not know prints one line to stderr, and the stdio server starts anyway, so
-a client config does not break. `hydradb-mcp http --port 9000` prints a warning
+`npx -y @hydradb/mcp -- http` also starts the HTTP server. The server reads its
+settings from environment variables only. An argument it does not know prints
+one line to stderr, and the stdio server starts anyway, so a client config does
+not break. `hydradb-mcp http --port 9000` prints a warning
 and listens on `PORT` (default `8080`). Set `PORT=9000` instead.
 
 ## Upgrading from 1.9.x or older
@@ -690,7 +693,10 @@ and listens on `PORT` (default `8080`). Set `PORT=9000` instead.
    `npx -y @hydradb/mcp` and a range such as `@^1.1.0` run that copy and do
    not download a new version. So without this step, they and `hydradb-mcp`
    keep running the old version. To check, run
-   `npx -y @hydradb/mcp --version`. It must print `1.10.0` or later.
+   `npx -y @hydradb/mcp --version`. It must print `1.10.0` or later. If your
+   npm config has `prefer-offline=true`, run
+   `npm install -g --prefer-offline=false @hydradb/mcp@latest`: the plain
+   command can install the old version again.
 2. **Your config uses `@hydradb/mcp`, `@latest` or a caret range (for example
    `@^1.1.0`)**: restart your MCP client. npx then gets 1.10.0 or later. You do
    not change the config.
@@ -699,8 +705,8 @@ and listens on `PORT` (default `8080`). Set `PORT=9000` instead.
    `@latest`, then restart your client. These forms stop with
    `npm error could not determine executable to run`.
 4. **`hydradb-mcp-http`**: this command is removed in 1.10.0. Use
-   `hydradb-mcp http` (after step 1), or `npx -y @hydradb/mcp http`. The old
-   command did not start a server.
+   `hydradb-mcp http` only if you kept the global install in step 1. Otherwise
+   use `npx -y @hydradb/mcp http`. The old command did not start a server.
 
 If npx still fails after the upgrade, and your npm config sets
 `prefer-offline` or `offline`, see [Troubleshooting](#troubleshooting).
@@ -945,11 +951,11 @@ RUN_LIVE_TESTS=true HYDRADB_API_KEY=your-key HYDRADB_DATABASE=your-database npm 
 - **Connection Errors**: Check your internet connection and API key validity
 - **Tool Not Found**: Make sure the package is installed and the command path is correct
 - **`npm error could not determine executable to run`**: versions 1.2.2 to 1.9.3 do not start with `npx -y @hydradb/mcp`. Use 1.10.0 or later. See [Upgrading from 1.9.x or older](#upgrading-from-19x-or-older).
-- **`npx -y @hydradb/mcp --version` prints no version** (it waits, or it says `HYDRADB_API_KEY ... is required`), or **`hydradb-mcp http` starts no HTTP server**: npx runs an old global copy. Run `npm install -g @hydradb/mcp@latest`, or `npm uninstall -g @hydradb/mcp`.
+- **`npx -y @hydradb/mcp --version` prints no version** (it waits, or it says `HYDRADB_API_KEY ... is required`), or **`hydradb-mcp http` starts no HTTP server**: an old global copy runs (through npx, or as `hydradb-mcp`). Run `npm install -g @hydradb/mcp@latest`, or `npm uninstall -g @hydradb/mcp`.
 - **The same `could not determine executable to run` error after 1.10.0 is out**: first do step 1 of [Upgrading](#upgrading-from-19x-or-older). Then run `npm config get prefer-offline offline`.
-  - `prefer-offline=true`: npm uses its cached package list, which still names the old version. Run `npx -y --prefer-offline=false @hydradb/mcp@latest --version` once. It prints `1.10.0` or later and exits. Then restart your client. `npm cache clean --force` also works in this case.
+  - `prefer-offline=true`: npm uses its cached package list, which still names the old version. Run `npx -y --prefer-offline=false @hydradb/mcp@latest --version` once. It prints `1.10.0` or later and exits. Then restart your client. `npm cache clean --force` also works in this case. If you have a global copy, run step 1 again.
   - `offline=true` (the error can also be `npm error code ENOTCACHED`): run `npx -y --offline=false @hydradb/mcp@latest --version` once, then restart your client. Do not run `npm cache clean --force` in this case: with `offline=true`, npm then cannot find any package.
-- **`npm error code ETARGET`, `No matching version found for @hydradb/mcp@1.10.0`**: you changed a pin, but `prefer-offline=true` makes npm use its cached package list, which does not have 1.10.0. Run `npx -y --prefer-offline=false @hydradb/mcp@latest --version` once, then restart your client. With `offline=true`, use `--offline=false` instead.
+- **`npm error code ETARGET`, `No matching version found for @hydradb/mcp@1.10.0`**: you changed a pin, but `prefer-offline=true` makes npm use its cached package list, which does not have 1.10.0. Run `npx -y --prefer-offline=false @hydradb/mcp@latest --version` once, then restart your client. With `offline=true`, use `--offline=false` instead. If you have a global copy, run step 1 again.
 - **`hydradb-mcp-http: command not found`**: the command is removed in 1.10.0. Use `hydradb-mcp http`.
 - **Debug Logging**: Set `HYDRADB_LOG_LEVEL=DEBUG` for verbose output
 
