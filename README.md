@@ -895,7 +895,7 @@ RUN_LIVE_TESTS=true HYDRADB_API_KEY=your-key HYDRADB_DATABASE=your-database npm 
 - **API Key Issues**: Ensure `HYDRADB_API_KEY` is set correctly
 - **Connection Errors**: Check your internet connection and API key validity
 - **Tool Not Found**: Make sure the package is installed and the command path is correct
-- **`npm error could not determine executable to run`**: versions 1.2.2 to 1.9.3 do not start with `npx -y @hydradb/mcp`. Use a later version, or name the command: `npx -y -p @hydradb/mcp hydradb-mcp`
+- **`npm error could not determine executable to run`**: versions 1.2.2 to 1.9.3 do not start with `npx -y @hydradb/mcp`. Use 1.10.0 or later, or name the command: `npx -y -p @hydradb/mcp hydradb-mcp`
 - **Debug Logging**: Set `HYDRADB_LOG_LEVEL=DEBUG` for verbose output
 
 ## Contributing / Developer Setup
