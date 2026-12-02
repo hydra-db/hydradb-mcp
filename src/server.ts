@@ -624,9 +624,7 @@ const SCOPE_DENIED = /scope does not permit/i;
 
 /** A 403 body with nothing in it: no body, an empty string or `{}`. */
 function isEmptyBody(body: unknown): boolean {
-	if (body == null) return true;
-
-	if (typeof body === "string") return body.trim() === "";
+	if (body == null || body === "") return true;
 
 	return typeof body === "object" && !Array.isArray(body) && Object.keys(body).length === 0;
 }
