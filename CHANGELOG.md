@@ -5,7 +5,14 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
 ## [1.10.0] - 2026-12-02
+
+### Added
+
+- `hydradb-mcp --help` (or `-h`) prints usage, and `hydradb-mcp --version`
+  (or `-v`) prints the version. Both exit 0 before a server starts.
 
 ### Fixed
 
@@ -16,8 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `hydradb_database_create`, `hydradb_database_delete` and
   `hydradb_database_schema_update` no longer blame every 403 on a read-only
   key. A 403 that says why it was refused, such as a plan limit, is reported as
-  the API worded it. The write-permission advice is added only to a scope
-  denial, and to a 403 with no reason as a possibility.
+  the API worded it. A reason can be `error.message`, `error.code` (other than
+  `FORBIDDEN`), a top-level `detail` or a top-level `message`. The
+  write-permission advice is added only to a scope denial, and to a 403 with
+  no reason as a possibility. A 403 that is not JSON, such as a proxy's HTML
+  page, gets the same advice, and the page is not repeated.
+- A request with a Host that is not allowed gets a 421 that names the refused
+  Host and the `ALLOWED_HOSTS` setting, not only "Misdirected request".
 
 ### Changed
 
@@ -26,6 +38,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed the `hydradb-mcp-http` command. It never started a server: it
   exited 0 with no output and no listener. `node dist/http.js`, the Docker
   image and `npm run start:http` do not change.
+- An argument that `hydradb-mcp` does not know (for example `htpp`) prints
+  one line to stderr and starts the stdio server, as before. Before, it
+  printed nothing. stdout stays JSON-RPC only.
+- `hydradb-mcp http` with more arguments prints one line to stderr that
+  names the env var to use (`--port 9000`: use `PORT=9000`), then starts the
+  HTTP server. Options still come only from env vars.
 
 ## [1.9.3] - 2026-11-28
 
