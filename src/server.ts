@@ -622,8 +622,8 @@ function collectionNamesOf(res: unknown): string[] | null {
 /** The API's wording when a key's scope does not cover the route it called. */
 const SCOPE_DENIED = /scope does not permit/i;
 
-/** A 403 body with nothing in it: no body, an empty string or `{}`. */
-const emptyBodySchema = z.union([z.undefined(), z.null(), z.literal(""), z.object({}).strict()]);
+/** A 403 body with nothing in it: no body, `null`, a whitespace-only string or `{}`. */
+const emptyBodySchema = z.union([z.undefined(), z.null(), z.string().regex(/^\s*$/), z.object({}).strict()]);
 
 /** End `text` with one full stop, so a sentence can follow it. */
 function sentence(text: string): string {

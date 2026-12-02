@@ -461,6 +461,22 @@ test("a 403 with an empty body suggests a read-only credential as a possibility"
 	}
 });
 
+test("a 403 with a whitespace-only text body on delete or schema update gets the read-only hint", async (t) => {
+	for (const body of ["\n", " \n"]) {
+		for (const [name, text] of await databaseWriteError(t, 403, body, "text/plain")) {
+			// The SDK parses a 403 on POST /databases, so create has no status
+			// there and its error is passed on unchanged.
+			if (name === "hydradb_database_create") {
+				assert.match(text, /^Hydra DB \/databases → ERR: /, name);
+				assert.doesNotMatch(text, NO_ADVICE, name);
+				continue;
+			}
+
+			assert.match(text, /→ 403:.*\. If this credential is read-only, it cannot perform database writes; verify its permissions or reconnect with write permission\.$/, `${name} ${JSON.stringify(body)}`);
+		}
+	}
+});
+
 test("any other 403 on a database write is shown as the API worded it, with no advice", async (t) => {
 	for (const body of [
 		{ error: { code: "FORBIDDEN" } },
