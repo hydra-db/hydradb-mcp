@@ -20,7 +20,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createHttpApp } from "../src/http.js";
 import { buildAllowedHosts } from "../src/http-config.js";
 import { HydraDB, apiKeyId } from "../src/hydra/index.js";
-import { createHydraDBServer } from "../src/server.js";
+import { __resetShutdown, awaitInFlight, beginShutdown, createHydraDBServer } from "../src/server.js";
 import {
 	type CaptureEvent,
 	TELEMETRY_PROPERTIES,
@@ -59,7 +59,7 @@ const config = (transport: TelemetryConfig["transport"] = "stdio"): TelemetryCon
 });
 
 /** A server on the real SDK whose HydraDB API answers every request with `respond`. */
-async function serverWith(t: TestContext, telemetry: Telemetry, respond: () => Response) {
+async function serverWith(t: TestContext, telemetry: Telemetry, respond: () => Response | Promise<Response>) {
 	const fetchFn: typeof fetch = async () => respond();
 	const sdk = new HydraDBClient({ token: CANARY_KEY, baseUrl: "https://offline.invalid", fetch: fetchFn, maxRetries: 0, timeoutInSeconds: 1 });
 	const hydra = new HydraDB({ token: CANARY_KEY, database: CANARY_DB, collection: "docs", baseUrl: "https://offline.invalid", maxRetries: 0 }, sdk);
@@ -211,7 +211,7 @@ test("an argument error thrown by a tool is classed by its error name, not its m
 	assertNoLeak(JSON.stringify(sent));
 });
 
-test("the hosted server sends a hash of the key id and the client's user agent, never the key", async (t) => {
+test("the hosted server sends a hash of the whole key and the client's user agent, never the key", async (t) => {
 	const sent: Sent[] = [];
 	const telemetry = new Telemetry(config("http"), recordingFetch(sent));
 
@@ -269,7 +269,8 @@ test("the hosted server sends a hash of the key id and the client's user agent, 
 	const [event] = sent[0].body.batch;
 
 	assertAllowed(event);
-	assert.equal(event.distinct_id, keyHash(apiKeyId(CANARY_KEY)));
+	assert.equal(event.distinct_id, keyHash(CANARY_KEY));
+	assert.notEqual(event.distinct_id, keyHash(apiKeyId(CANARY_KEY)), "a public id alone must not identify the caller");
 	assert.match(event.distinct_id, /^key_[0-9a-f]{32}$/);
 	assert.equal(event.properties.$mcp_client_user_agent, "claude-code/2.1.0");
 	assert.equal(event.properties.$mcp_protocol_version, "2025-06-18");
@@ -483,4 +484,41 @@ test("shutdown sends a full queue, not only the first batches", async () => {
 
 	assert.equal(sent.reduce((total, request) => total + request.body.batch.length, 0), 1_000);
 	assert.equal(telemetry.pending().length, 0);
+});
+
+test("a shutdown that waits for in-flight calls also waits for their events", async (t) => {
+	const telemetry = new Telemetry(config(), () => new Promise<Response>(() => {}));
+	let answer: (response: Response) => void = () => {};
+
+	const upstream = new Promise<Response>((resolve) => {
+		answer = resolve;
+	});
+
+	const client = await serverWith(t, telemetry, () => upstream);
+	const call = client.callTool({ name: "hydradb_query", arguments: { query: "q" } });
+
+	// Let the call start, then wait for it the way the HTTP and stdio shutdowns do.
+	await new Promise((resolve) => setTimeout(resolve, 50));
+
+	const drained = awaitInFlight().then(() => telemetry.pending().length);
+
+	answer(ok());
+	assert.equal(await drained, 1, "the event is queued before in-flight work counts as done");
+	await call;
+	void telemetry.shutdown(1);
+});
+
+test("a call refused during shutdown is still reported, once", async (t) => {
+	const telemetry = new Telemetry(config(), () => new Promise<Response>(() => {}));
+	const client = await serverWith(t, telemetry, ok);
+
+	beginShutdown();
+	t.after(__resetShutdown);
+
+	const result = await client.callTool({ name: "hydradb_query", arguments: { query: "q" } });
+
+	assert.equal(result.isError, true);
+	assert.equal(telemetry.pending().length, 1);
+	assert.equal(telemetry.pending()[0].properties.$mcp_error_type, "shutting_down");
+	void telemetry.shutdown(1);
 });

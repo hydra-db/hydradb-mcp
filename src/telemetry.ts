@@ -14,7 +14,7 @@
  *
  * What goes out is only what {@link TELEMETRY_PROPERTIES} lists: the tool
  * name, the timing, a bounded failure class, the server and client versions,
- * and on the hosted server a hash of the API key's id. Never an argument
+ * and on the hosted server a one-way hash of the API key. Never an argument
  * value, query text, content, a result, an error message, a key or a
  * database name.
  *
@@ -189,11 +189,12 @@ export function uuidv7(now = Date.now()): string {
 }
 
 /**
- * The pseudonymous caller id on the hosted server: a hash of the key's id
- * (`apiKeyId`, itself the public part or a hash), never the key or the id.
+ * The pseudonymous caller id on the hosted server: a one-way hash of the
+ * whole credential. Not of its public id: anyone who knows a key's public id
+ * could send it with a wrong secret and have their calls counted as that key.
  */
-export function keyHash(keyId: string): string {
-	return `key_${createHash("sha256").update(`hydradb-mcp:${keyId}`).digest("hex").slice(0, 32)}`;
+export function keyHash(credential: string): string {
+	return `key_${createHash("sha256").update(`hydradb-mcp:${credential}`).digest("hex").slice(0, 32)}`;
 }
 
 export class Telemetry {
@@ -218,9 +219,9 @@ export class Telemetry {
 
 	/**
 	 * Queue one event. Synchronous, never throws, never waits on the network.
-	 * `keyId` is the caller's key id on the hosted server; it is hashed here.
+	 * `credential` is the caller's API key on the hosted server; only its hash is kept.
 	 */
-	captureToolCall(call: ToolCall, keyId?: string): void {
+	captureToolCall(call: ToolCall, credential?: string): void {
 		try {
 			if (this.queue.length >= MAX_QUEUE) {
 				this.dropped++;
@@ -228,7 +229,7 @@ export class Telemetry {
 				return;
 			}
 
-			this.queue.push(this.toEvent(call, keyId));
+			this.queue.push(this.toEvent(call, credential));
 
 			if (this.queue.length >= FLUSH_AT) void this.flush();
 		} catch (error) {
@@ -299,7 +300,7 @@ export class Telemetry {
 		return this.session.id;
 	}
 
-	private toEvent(call: ToolCall, keyId: string | undefined): CaptureEvent {
+	private toEvent(call: ToolCall, credential: string | undefined): CaptureEvent {
 		const sessionId = this.sessionFor(call);
 		const failed = call.errorType != null;
 
@@ -336,7 +337,7 @@ export class Telemetry {
 		return {
 			event: "$mcp_tool_call",
 			uuid: uuidv7(call.startedAt),
-			distinct_id: keyId != null ? keyHash(keyId) : sessionId,
+			distinct_id: credential != null ? keyHash(credential) : sessionId,
 			timestamp: new Date(call.startedAt).toISOString(),
 			session_id: sessionId,
 			// No person profiles: the id is a session or a key hash, not a person.

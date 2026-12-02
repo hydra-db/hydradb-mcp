@@ -948,7 +948,7 @@ For stdio, set the variables in the `env` block of your client's server config:
 | `$mcp_source`, `$geoip_disable` | `posthog_mcp_analytics` (PostHog needs it), and `true` (no location lookup from the sender's IP address) |
 
 The event's `distinct_id` is the session id on stdio. On the HTTP server it is
-`key_` and a SHA-256 hash of the API key's public id, so PostHog can count
+`key_` and a one-way SHA-256 hash of the whole API key, so PostHog can count
 callers but never sees the key or its id. Events create no person profiles.
 
 **What is never sent:** tool argument values, query text, ingested content,

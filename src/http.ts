@@ -173,7 +173,7 @@ const HOST_HAS_PORT = /:\d*$/;
  */
 /**
  * `telemetry` (PostHog tool-call analytics) is process-wide; each request's
- * server reports into it with a hash of the caller's key id, never the key.
+ * server reports into it with a one-way hash of the caller's key, never the key.
  */
 export function createHttpApp(config: HttpServerConfig, telemetry?: Telemetry): Express {
 	const { bindAddress, allowedOrigins, allowedHosts } = config;
@@ -459,7 +459,7 @@ export function createHttpApp(config: HttpServerConfig, telemetry?: Telemetry): 
 
 			const server = createHydraDBServer(hydra, creds.graph, {
 				cancelScope: scope,
-				onToolCall: telemetry ? (call) => telemetry.captureToolCall(call, apiKeyId(creds.apiKey)) : undefined,
+				onToolCall: telemetry ? (call) => telemetry.captureToolCall(call, creds.apiKey) : undefined,
 			});
 
 			// Stateless: this pair serves exactly this request and is discarded when

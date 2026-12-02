@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name, the duration, whether it failed and a bounded error class (such as
   `api_5xx` or `timeout`), the server version, the transport, and the client's
   name and version. The hosted (HTTP) server also sends the client's
-  `User-Agent` and a hash of the API key's id. It never sends argument values,
+  `User-Agent` and a one-way hash of the API key. It never sends argument values,
   query text, content, results, error messages, API keys or database names.
   See [Telemetry](README.md#telemetry).
 - The stdio server sends nothing unless you set both `HYDRADB_TELEMETRY=1` and

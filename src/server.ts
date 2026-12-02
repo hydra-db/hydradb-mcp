@@ -3902,33 +3902,50 @@ export function createHydraDBServer(
 			const started = performance.now();
 			let budget: AbortSignal | undefined;
 			let raw: Error | undefined;
-			let failure: ToolFailure | undefined;
+			let reported = false;
+
+			const report = (failure: ToolFailure | undefined) => {
+				reported = true;
+				reportToolCall(name, startedAt, started, failure, extra);
+			};
 
 			try {
-				const answer = await trackInFlight(() => redactFailure(() => withCallBudget(extra, (signal) => {
-					budget = signal;
+				// Report inside the tracked work, so a shutdown that waits for
+				// in-flight calls also waits for their analytics event.
+				return await trackInFlight(async () => {
+					let failure: ToolFailure | undefined;
 
-					// Keep what the tool threw: the wrappers below replace it with a plain Error.
-					const run = async () => {
-						try {
-							return await handler(args, { ...extra, signal });
-						} catch (error) {
-							if (error instanceof Error) raw = error;
-							throw error;
-						}
-					};
+					try {
+						const answer = await redactFailure(() => withCallBudget(extra, (signal) => {
+							budget = signal;
 
-					return isConnector ? hideConnectorFailure(run, signal) : run();
-				})));
+							// Keep what the tool threw: the wrappers below replace it with a plain Error.
+							const run = async () => {
+								try {
+									return await handler(args, { ...extra, signal });
+								} catch (error) {
+									if (error instanceof Error) raw = error;
+									throw error;
+								}
+							};
 
-				if (answer.isError) failure = { type: "tool_error" };
+							return isConnector ? hideConnectorFailure(run, signal) : run();
+						}));
 
-				return answer;
+						if (answer.isError) failure = { type: "tool_error" };
+
+						return answer;
+					} catch (error) {
+						failure = failureType(raw ?? (error instanceof Error ? error : undefined), budget);
+						throw error;
+					} finally {
+						report(failure);
+					}
+				});
 			} catch (error) {
-				failure = failureType(raw ?? (error instanceof Error ? error : undefined), budget);
+				// Refused before the work ran (the server is shutting down).
+				if (!reported) report(failureType(error instanceof Error ? error : undefined, budget));
 				throw error;
-			} finally {
-				reportToolCall(name, startedAt, started, failure, extra);
 			}
 		};
 
