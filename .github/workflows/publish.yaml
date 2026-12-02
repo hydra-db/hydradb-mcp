@@ -9,6 +9,10 @@ jobs:
   publish:
     name: Publish package to npm
     runs-on: ubuntu-latest
+    # The npx smoke installs from the registry. A hang must not hold the
+    # publish for the 6-hour default. smoke-npx stops itself within 9 minutes
+    # (see its TIMEOUT_MS), well inside this cap.
+    timeout-minutes: 15
 
     steps:
       - name: Checkout code
@@ -28,12 +32,35 @@ jobs:
       - name: Build package
         run: npm run build
 
+      # Pack the release now, from the lockfile build, before any step runs
+      # code resolved from registry ranges. smoke:npx installs the tarball's
+      # dependencies the way a user would, so a compromised dependency could
+      # change files in this workspace. The publish step ships this exact
+      # tarball and refuses it if its hash changed.
+      - name: Pack the release tarball
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release"
+          npm pack --pack-destination "$RUNNER_TEMP/release" >/dev/null
+          tarball=$(ls "$RUNNER_TEMP/release"/*.tgz)
+          echo "RELEASE_TARBALL=${tarball}" >> "$GITHUB_ENV"
+          echo "RELEASE_SHA256=$(sha256sum "${tarball}" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+
       # The build used to be published without ever being executed, so a bundle
       # that compiled but failed at runtime would reach the registry. This
       # starts it over stdio, speaks the protocol, and asserts it lists its
       # tools and reports the version being published.
       - name: Smoke-test the built package
         run: npm run smoke
+
+      # smoke runs `node dist/index.js` and so skips npm's bin resolution. This
+      # packs the tarball and starts it with `npx -y <tarball>`, the form every
+      # client config uses.
+      - name: Smoke-test the package through npx
+        run: npm run smoke:npx
+        env:
+          # Dependency install scripts do not run in the publish job.
+          npm_config_ignore_scripts: 'true'
 
       # `files` decides what actually ships; a missing entry is invisible until
       # someone installs the package and it does not run.
@@ -110,8 +137,13 @@ jobs:
             exit 0
           fi
 
-          echo "Publishing ${name}@${version}"
-          if npm publish --access public; then
+          if [ "$(sha256sum "${RELEASE_TARBALL}" | cut -d' ' -f1)" != "${RELEASE_SHA256}" ]; then
+            echo "::error::The release tarball changed after it was packed; refusing to publish."
+            exit 1
+          fi
+
+          echo "Publishing ${name}@${version} from ${RELEASE_TARBALL}"
+          if npm publish "${RELEASE_TARBALL}" --access public; then
             echo "Published ${name}@${version}"
             exit 0
           fi

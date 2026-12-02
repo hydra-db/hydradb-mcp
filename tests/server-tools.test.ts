@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 
 import { HydraDBError } from "@hydradb/sdk";
 import type { HydraDBClient } from "@hydradb/sdk";
@@ -365,16 +365,180 @@ test("database tools preserve 403s and qualify write-permission guidance", async
 
 		assert.match(text, /403/, name);
 
+		// These 403s have no body, so a write tool may suggest the credential,
+		// as a possibility and not as the diagnosis.
 		if (writeTools.has(name)) {
-			assert.match(text, /requires database write permission/i, name);
-			assert.match(text, /read-only credentials cannot/i, name);
+			assert.match(text, /if this credential is read-only/i, name);
+			assert.doesNotMatch(text, /gave no reason/i, name);
 			assert.doesNotMatch(text, /this credential does not have write access/i, name);
 		} else {
-			assert.doesNotMatch(text, /read-only credentials cannot/i, name);
+			assert.doesNotMatch(text, /read-only/i, name);
 		}
 	}
 
 	await client.close();
+});
+
+const databaseWriteCalls = [
+	["hydradb_database_create", { database: "second" }],
+	["hydradb_database_delete", { database: "old" }],
+	["hydradb_database_schema_update", { add_fields: [{ name: "region", data_type: "VARCHAR" }] }],
+] as const;
+
+/**
+ * Call each database write tool through the real SDK against an API that
+ * answers `status` with `body`, and return each tool's text.
+ *
+ * The SDK, not a test helper, parses the body and builds the error, so the
+ * tools see what they see in production (the SDK renames some keys, for
+ * example `meta.request_id` to `meta.requestId`).
+ */
+async function databaseWriteError(
+	t: TestContext,
+	status: number,
+	body: string,
+	contentType = "application/json",
+): Promise<[string, string][]> {
+	t.mock.method(globalThis, "fetch", async () => new Response(body === "" ? null : body, {
+		status,
+		headers: { "content-type": contentType },
+	}));
+	const client = await connect(new HydraDB({ token: "t", database: "db_test", maxRetries: 0 }));
+	const texts: [string, string][] = [];
+
+	try {
+		for (const [name, args] of databaseWriteCalls) {
+			const result = await client.callTool({ name, arguments: args });
+
+			assert.equal(result.isError, true, name);
+			texts.push([name, toolText(result)]);
+		}
+	} finally {
+		await client.close();
+	}
+
+	return texts;
+}
+
+const NO_ADVICE = /gave no reason|read-only|write permission|credential/i;
+
+test("a plan-limit 403 on a database write is shown as the API worded it", async (t) => {
+	// Verbatim from POST /databases on a plan that allows one database.
+	const planLimit = "Plan limit reached: your plan allows up to 1 isolated database(s). " +
+		"Upgrade your plan to create more databases.";
+
+	const texts = await databaseWriteError(t, 403, JSON.stringify({
+		success: false,
+		error: { code: "FORBIDDEN", message: planLimit },
+		meta: { request_id: "req_1" },
+	}));
+
+	for (const [name, text] of texts) {
+		assert.match(text, /403: FORBIDDEN: Plan limit reached: your plan allows up to 1 isolated database\(s\)/, name);
+		assert.doesNotMatch(text, NO_ADVICE, name);
+	}
+});
+
+test("a scope-denied 403 on a database write names the write permission it needs", async (t) => {
+	const texts = await databaseWriteError(t, 403, JSON.stringify({
+		success: false,
+		error: { code: "FORBIDDEN", message: "API key scope does not permit this operation" },
+	}));
+
+	for (const [name, text] of texts) {
+		assert.match(text, /403: FORBIDDEN: API key scope does not permit this operation\. This operation requires database write permission/, name);
+		assert.match(text, /read-only credentials cannot perform it/i, name);
+	}
+});
+
+test("a 403 with an empty body suggests a read-only credential as a possibility", async (t) => {
+	for (const body of ["", "{}"]) {
+		for (const [name, text] of await databaseWriteError(t, 403, body)) {
+			// The SDK cannot parse an empty body on POST /databases, so create
+			// has no status there and its error is passed on unchanged.
+			if (body === "" && name === "hydradb_database_create") {
+				assert.match(text, /^Hydra DB \/databases → ERR: /, name);
+				assert.doesNotMatch(text, NO_ADVICE, name);
+				continue;
+			}
+
+			assert.match(text, /→ 403: .*\. If this credential is read-only, it cannot perform database writes; verify its permissions or reconnect with write permission\.$/, `${name} ${JSON.stringify(body)}`);
+			assert.doesNotMatch(text, /gave no reason/i, name);
+		}
+	}
+});
+
+test("a 403 with a whitespace-only text body on delete or schema update gets the read-only hint", async (t) => {
+	for (const body of ["\n", " \n"]) {
+		for (const [name, text] of await databaseWriteError(t, 403, body, "text/plain")) {
+			// The SDK parses a 403 on POST /databases, so create has no status
+			// there and its error is passed on unchanged.
+			if (name === "hydradb_database_create") {
+				assert.match(text, /^Hydra DB \/databases → ERR: /, name);
+				assert.doesNotMatch(text, NO_ADVICE, name);
+				continue;
+			}
+
+			assert.match(text, /→ 403:.*\. If this credential is read-only, it cannot perform database writes; verify its permissions or reconnect with write permission\.$/, `${name} ${JSON.stringify(body)}`);
+		}
+	}
+});
+
+test("any other 403 on a database write is shown as the API worded it, with no advice", async (t) => {
+	for (const body of [
+		{ error: { code: "FORBIDDEN" } },
+		{ errors: [{ message: "Org policy denies writes" }] },
+		{ detail: [{ msg: "plan limit reached" }] },
+	]) {
+		for (const [name, text] of await databaseWriteError(t, 403, JSON.stringify(body))) {
+			assert.match(text, /→ 403: /, name);
+			assert.doesNotMatch(text, NO_ADVICE, `${name} ${JSON.stringify(body)}`);
+		}
+	}
+});
+
+test("a plain-text firewall 403 on a database write is shown as it came", async (t) => {
+	const reason = "error code: 1020 (Cloudflare firewall rule blocked)";
+
+	for (const [name, text] of await databaseWriteError(t, 403, reason, "text/plain")) {
+		assert.ok(text.includes(reason), name);
+		assert.doesNotMatch(text, NO_ADVICE, name);
+	}
+});
+
+test("an HTML 403 on a database write is shown as the error path shows it, with no advice", async (t) => {
+	const page = "<html><head><title>403 Forbidden</title></head><body><center><h1>403 Forbidden</h1></center>" +
+		"<hr><center>nginx</center></body></html>";
+
+	const texts = new Map(await databaseWriteError(t, 403, page, "text/html"));
+
+	// The SDK parses a 403 on POST /databases, so the page there is a parse error.
+	assert.match(texts.get("hydradb_database_create")!, /^Hydra DB \/databases → ERR: response: Expected object\. Received "<html>/);
+	assert.match(texts.get("hydradb_database_delete")!, /^Hydra DB \/databases → 403: 403 Forbidden — 403 Forbidden 403 Forbidden nginx$/);
+	assert.match(texts.get("hydradb_database_schema_update")!, /^Hydra DB \/databases\/metadata-schema → 403: 403 Forbidden — /);
+
+	for (const [name, text] of texts) assert.doesNotMatch(text, NO_ADVICE, name);
+});
+
+test("an HTML 400 on a database write is passed on unchanged, with no advice", async (t) => {
+	const page = "<html><head><title>400 Bad Request</title></head><body><h1>400 Bad Request</h1>nginx</body></html>";
+
+	for (const [name, text] of await databaseWriteError(t, 400, page, "text/html")) {
+		assert.match(text, /^Hydra DB \/databases\S* → ERR: response: Expected object\. Received "<html>/, name);
+		assert.doesNotMatch(text, NO_ADVICE, name);
+	}
+});
+
+test("a 409 or a 500 on a database write is passed on unchanged", async (t) => {
+	for (const [status, code, message] of [
+		[409, "CONFLICT", "Database already exists"],
+		[500, "INTERNAL", "Internal server error"],
+	] as const) {
+		for (const [name, text] of await databaseWriteError(t, status, JSON.stringify({ error: { code, message } }))) {
+			assert.match(text, new RegExp(`^Hydra DB /databases\\S* → ${status}: ${code}: ${message}`), name);
+			assert.doesNotMatch(text, NO_ADVICE, name);
+		}
+	}
 });
 
 test("hydradb_databases surfaces an API error on an unconfined connection", async () => {

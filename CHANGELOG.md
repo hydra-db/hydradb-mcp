@@ -33,6 +33,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   knowledge and unified context items have no field for it, so there it is
   accepted without a notice and the request is the one sent without it.
 
+## [1.10.0] - 2026-12-02
+
+### Added
+
+- `hydradb-mcp --help` (or `-h`) prints usage, and `hydradb-mcp --version`
+  (or `-v`, `-V`) prints the version. Both exit 0 before a server starts.
+  They count only as the first argument, or the first after `http`. Anywhere
+  else they are unknown arguments. A leading `--` (as in
+  `npx -y @hydradb/mcp -- http`) is ignored. The usage shows both
+  `hydradb-mcp http` and `npx -y @hydradb/mcp http`.
+
+### Fixed
+
+- `npx -y @hydradb/mcp` starts the server again. From 1.2.2 to 1.9.3 the
+  package had two commands, `hydradb-mcp` and `hydradb-mcp-http`, and npx
+  stopped with "could not determine executable to run". Every documented
+  client config used this form, including `@latest` and `@^1.1.0`.
+- `hydradb_database_create`, `hydradb_database_delete` and
+  `hydradb_database_schema_update` no longer blame every 403 on a read-only
+  key. A 403 whose message says the key's scope does not permit the operation
+  gets the write-permission advice. On delete and schema update, a 403 with
+  an empty body (no body, `null`, a whitespace-only string or `{}`) gets the
+  403 text and then the hint "If this credential is read-only, it cannot
+  perform database writes; verify its permissions or reconnect with write
+  permission." On create, the SDK turns an empty 403 into an error with no
+  status, which is passed on unchanged. Any other 403, such as a plan limit,
+  a firewall's plain text or a proxy's HTML page, is shown as the API or
+  proxy answered it, with no advice. An error with another status, or with no
+  status, is passed on unchanged.
+- A request with a Host that is not allowed gets a 421 that names the refused
+  Host (cut at 200 characters, with `…`) and the `ALLOWED_HOSTS` setting, not
+  only "Misdirected request". For a Host with a port it says to add the host
+  and port; for a Host with no port it says to add the host as sent. A request
+  with no Host header gets "the request has no Host header". The allowed
+  values are never listed.
+- The HTTP server logs one line for each distinct refused Host (and one for
+  a request with no Host), at every log level, for the first 100 values.
+  One more line then says that further refused Hosts are not logged. After
+  that, a refused Host is logged only at `HYDRADB_LOG_LEVEL=WARN` or lower,
+  as before. The line names the Host and `ALLOWED_HOSTS`, never the allowed
+  values.
+- The HTTP server warns at startup about an `ALLOWED_HOSTS` entry with a
+  scheme, a path, a wildcard or a range (for example `https://mcp.example.com`,
+  `*.example.com` or `10.0.0.0/8`), because such an entry never matches a
+  Host header. Entries must be an exact host or host:port.
+
+### Changed
+
+- `hydradb-mcp` is now the only command. `hydradb-mcp http` (or
+  `npx -y @hydradb/mcp http`) starts the HTTP server.
+- Removed the `hydradb-mcp-http` command. It never started a server: it
+  exited 0 with no output and no listener. `node dist/http.js`, the Docker
+  image and `npm run start:http` do not change.
+- An argument that `hydradb-mcp` does not know (for example `htpp`) prints
+  one line to stderr and starts the stdio server, as before. Before, it
+  printed nothing. stdout stays JSON-RPC only.
+- `hydradb-mcp http` with more arguments prints one line to stderr that
+  names the env var to use (`--port 9000`: use `PORT=9000`), then starts the
+  HTTP server. Options still come only from env vars. The value in that hint
+  has control characters removed and is cut at 64 characters, so the warning
+  stays one line. A flag with no value, or with an empty one, gives
+  `set PORT` (or the matching env var).
+
 ## [1.9.3] - 2026-11-28
 
 ### Changed

@@ -37,6 +37,10 @@ jobs:
 
   build:
     runs-on: ubuntu-latest
+    # The npx smoke installs from the registry. A hang must not hold the job
+    # for the 6-hour default. smoke-npx stops itself within 9 minutes
+    # (see its TIMEOUT_MS), well inside this cap.
+    timeout-minutes: 15
     strategy:
       matrix:
         node-version: ["18", "20", "22"]
@@ -53,6 +57,16 @@ jobs:
 
       - name: Build package
         run: npm run build
+
+      # Pack the package and start it with npx the way a client config does.
+      # A bin map npx cannot resolve passed the build and every other check.
+      - name: Smoke-test the package through npx
+        run: npm run smoke:npx
+
+      # The same bin-map check publish runs, so a bad map fails on the PR
+      # and not first on main.
+      - name: Assert the tarball contents
+        run: npm run check-pack
 
   test:
     runs-on: ubuntu-latest

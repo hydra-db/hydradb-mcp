@@ -4,8 +4,10 @@ MCP (Model Context Protocol) server for [Hydra DB](https://hydradb.com), the sta
 
 Run it two ways, same tools either way:
 
-- **Local (stdio)** — the `npx @hydradb/mcp` binary each client spawns. No server to operate; credentials live in the client's config. This is the default and everything below the [Configuration](#configuration) section documents it.
+- **Local (stdio)** — each client starts the server with `npx -y @hydradb/mcp`. No server to operate; credentials live in the client's config. This is the default and everything below the [Configuration](#configuration) section documents it.
 - **Remote (HTTP)** — one hosted process behind a URL like `https://mcp.hydradb.com` that many clients point at, with nothing to install. See [**Remote / hosted server**](#remote--hosted-server).
+
+Upgrading from 1.9.x or older? See [Upgrading from 1.9.x or older](#upgrading-from-19x-or-older).
 
 ## Available Tools
 
@@ -189,9 +191,11 @@ settings are `max_length`, `enable_match`, `enable_dense_embedding`, and
 
 After `hydradb_database_create` accepts a request, call
 `hydradb_database_readiness` until the database is ready. A 403 from a write
-tool can indicate missing write permission. Read-only credentials cannot perform
-database writes; verify the credential's permissions or reconnect with write
-permission.
+tool shows the API's reason, for example a plan limit. When the reason is that
+the key's scope does not permit the write, the tool adds that read-only
+credentials cannot perform database writes. When the 403 has no body, delete and
+schema update add the same hint. On create, the SDK turns an empty 403 into an
+error with no status, which is passed on unchanged.
 
 To turn the database management tools off entirely:
 
@@ -291,6 +295,9 @@ items and sends one API request. Batch text has an 8 MiB total UTF-8 limit.
 | `context_category` | string | No | Your label for the entry: `user_preference`, `business_knowledge`, `decision_trace`, or `auto` (default, no label). Unified databases only |
 | `forceful_relations` | array | No | Source ids this entry is explicitly related to; a later query can pull them in under FORCEFUL RELATIONS. Unified databases only |
 | `acl` | array or null | No | Unified context ACL (`[]` private, `null` unrestricted). Split app records support per-item ACLs; legacy memories, bare knowledge and files reject explicit ACLs |
+| `relations` | object | No | Knowledge only. Links to other sources, as `{ids: [source_id], properties?: {...}}` |
+| `evidence_kind` | string | No | Knowledge only. Where the content comes from: `assertion`, `record`, `said`, `done`, `third_party`, or `inferred` |
+| `evidence_subject` | string | No | Knowledge only. A stable handle for the entity that the document describes, for example `user:kiran@acme.com` |
 
 The `context_category` and `forceful_relations` arguments are refused by name on a split database
 rather than dropped.
@@ -580,7 +587,7 @@ Checks whether ingested sources have finished indexing.
 | `HYDRADB_GRAPH_COLLECTION` | Default graph collection | `default` |
 | `HYDRADB_MCP_GRAPH_TOOLS` | Register the graph tools (`0` withholds them) | *on* |
 | `HYDRADB_MCP_CONNECTOR_TOOLS` | Register the connector tools (`0` withholds them) | *on* |
-| `HYDRADB_OAUTH_ISSUER` | Authorization server and connector-completion dashboard origin | `https://app.hydradb.com` for connector links |
+| `HYDRADB_OAUTH_ISSUER` | Dashboard origin for connector completion links. In the HTTP server it is also one of the three [OAuth](#sign-in-with-hydradb-oauth) settings: OAuth turns on when all three are set, and the server warns at startup (OAuth stays off) when the other two are missing | `https://app.hydradb.com` for connector links |
 | `HYDRADB_MCP_DATABASE_TOOLS` | Register the database management tools (`0` withholds them) | *on* |
 
 #### Timeouts, retries and cancellation
@@ -689,13 +696,58 @@ To partition data, set the `HYDRADB_COLLECTION` environment variable:
 }
 ```
 
+### Command line
+
+| Command | What it does |
+| --- | --- |
+| `hydradb-mcp` | Starts the stdio server. It prints nothing and waits for an MCP client on stdin. |
+| `hydradb-mcp http` | Starts the HTTP server. See [Remote / hosted server](#remote--hosted-server). |
+| `hydradb-mcp --help` (or `-h`) | Prints usage and exits. |
+| `hydradb-mcp --version` (or `-v`, `-V`) | Prints the version and exits. |
+
+With npx, put the argument after the package: `npx -y @hydradb/mcp --version`.
+`--help` and `--version` count only as the first argument, or the first after
+`http`. Anywhere else they are unknown arguments. A leading `--` is ignored, so
+`npx -y @hydradb/mcp -- http` also starts the HTTP server. The server reads its
+settings from environment variables only. An argument it does not know prints
+one line to stderr, and the stdio server starts anyway, so a client config does
+not break. `hydradb-mcp http --port 9000` prints a warning
+and listens on `PORT` (default `8080`). Set `PORT=9000` instead.
+
+## Upgrading from 1.9.x or older
+
+1. **If you ever ran `npm install -g @hydradb/mcp`, do this first.** Run
+   `npm install -g @hydradb/mcp@latest`, or remove the global copy with
+   `npm uninstall -g @hydradb/mcp`. When a global copy is installed,
+   `npx -y @hydradb/mcp` and a range such as `@^1.1.0` run that copy and do
+   not download a new version. So without this step, they and `hydradb-mcp`
+   keep running the old version. To check, run
+   `npx -y @hydradb/mcp --version`. It must print `1.10.0` or later. If your
+   npm config sets `prefer-offline` or `offline`, the plain command can
+   install the old version again. Run
+   `npm install -g --offline=false --prefer-offline=false @hydradb/mcp@latest`
+   instead.
+2. **Your config uses `@hydradb/mcp`, `@latest` or a caret range (for example
+   `@^1.1.0`)**: restart your MCP client. npx then gets 1.10.0 or later. You do
+   not change the config.
+3. **Your config uses a pin or a narrow range**: a version from 1.2.2 to 1.9.3
+   (for example `@1.9.3`), `@~1.9.0` or `@1.9`. Change it to `@^1.10.0` or
+   `@latest`, then restart your client. These forms stop with
+   `npm error could not determine executable to run`.
+4. **`hydradb-mcp-http`**: this command is removed in 1.10.0. Use
+   `hydradb-mcp http` only if you kept the global install in step 1. Otherwise
+   use `npx -y @hydradb/mcp http`. The old command did not start a server.
+
+If npx still fails after the upgrade, and your npm config sets
+`prefer-offline` or `offline`, see [Troubleshooting](#troubleshooting).
+
 ## Remote / hosted server
 
 Everything above spawns the server locally over stdio. The same server also runs
 as a long-lived **HTTP endpoint** that many clients reach at one URL — nothing to
 install or update per user. This is what powers a hosted deployment like
-`https://mcp.hydradb.com`, and what you run yourself with `npm run start:http`
-or the Docker image.
+`https://mcp.hydradb.com`, and what you run yourself with `npx -y @hydradb/mcp http`,
+`npm run start:http`, or the Docker image.
 
 The tool surface is identical; only how a client connects and authenticates
 changes.
@@ -758,14 +810,27 @@ from a request header.
 
 ### Run the HTTP server
 
-**Node:**
+**npx** (no clone, no global install):
+
+```bash
+# Single-tenant: the server holds one account; clients send no credentials.
+HYDRADB_API_KEY=your-key HYDRADB_DATABASE=your-database npx -y @hydradb/mcp http
+# Multi-tenant: no account in the env; every client sends its own headers.
+BIND_ADDRESS=0.0.0.0 ALLOWED_HOSTS=mcp.example.com npx -y @hydradb/mcp http
+```
+
+Replace `mcp.example.com` with the hostname (and port, if not 80 or 443) that
+your clients use to reach your server. `hydradb-mcp http` is the same command
+after `npm install -g @hydradb/mcp@latest`.
+
+**From a clone:**
 
 ```bash
 npm ci && npm run build
 # Single-tenant: the server holds one account; clients send no credentials.
 HYDRADB_API_KEY=your-key HYDRADB_DATABASE=your-database npm run start:http
 # Multi-tenant: no account in the env; every client sends its own headers.
-BIND_ADDRESS=0.0.0.0 ALLOWED_HOSTS=mcp.hydradb.com npm run start:http
+BIND_ADDRESS=0.0.0.0 ALLOWED_HOSTS=mcp.example.com npm run start:http
 ```
 
 **Docker:**
@@ -775,12 +840,19 @@ docker build -t hydradb-mcp .
 # Single-tenant
 docker run -p 8080:8080 -e HYDRADB_API_KEY=your-key -e HYDRADB_DATABASE=your-database hydradb-mcp
 # Multi-tenant (clients authenticate per request)
-docker run -p 8080:8080 -e ALLOWED_HOSTS=mcp.hydradb.com hydradb-mcp
+docker run -p 8080:8080 -e ALLOWED_HOSTS=mcp.example.com hydradb-mcp
 ```
 
 The primary MCP endpoint is `/` (with `/mcp` supported as an alias); `GET /health` is an unauthenticated liveness probe.
 The image binds `0.0.0.0` inside the container (the host controls exposure with
-`-p`) and runs as an unprivileged user.
+`-p`) and runs as an unprivileged user. If you map a different host port, for
+example `-p 9000:8080`, add `-e ALLOWED_HOSTS=localhost:9000`. Otherwise the
+server refuses requests to `localhost:9000` with `421`. The `421` answer names
+the refused `Host`, so you can see what to add to `ALLOWED_HOSTS`. The server
+also logs each refused `Host` once, at every log level (up to 100 values). An
+`ALLOWED_HOSTS` entry is an exact host or host:port, not a URL: the server warns
+at startup about an entry with a scheme (`https://`), a path, a wildcard (`*`)
+or a range (`10.0.0.0/8`), because it never matches.
 
 ### Sign in with HydraDB (OAuth)
 
@@ -847,7 +919,7 @@ also apply — as the single-tenant default and as operator settings.
 | --- | --- | --- |
 | `PORT` | Port to listen on | `8080` |
 | `BIND_ADDRESS` | Interface to bind (`0.0.0.0` to accept off-host) | `127.0.0.1` |
-| `ALLOWED_HOSTS` | Extra `Host` headers to accept (comma-separated); loopback always allowed | *(loopback only)* |
+| `ALLOWED_HOSTS` | Extra `Host` headers to accept (comma-separated hosts, not URLs; add the port when clients send one). `localhost`, `127.0.0.1` and `[::1]` are always allowed, with no port or with `PORT` | *(loopback only)* |
 | `ALLOWED_ORIGINS` | CORS origins for browser clients (comma-separated; `*` allows any) | *(none)* |
 | `TRUST_PROXY` | Express `trust proxy` when behind a reverse proxy: a hop count, `true`, or a subnet preset (`loopback`) | *off* |
 
@@ -888,7 +960,7 @@ npm run build
 HYDRADB_API_KEY=your-key HYDRADB_DATABASE=your-database npm start
 ```
 
-For development with auto-reload:
+To run from the TypeScript source, with no build step:
 
 ```bash
 HYDRADB_API_KEY=your-key HYDRADB_DATABASE=your-database npm run dev
@@ -919,6 +991,11 @@ RUN_LIVE_TESTS=true HYDRADB_API_KEY=your-key HYDRADB_DATABASE=your-database npm 
 - **API Key Issues**: Ensure `HYDRADB_API_KEY` is set correctly
 - **Connection Errors**: Check your internet connection and API key validity
 - **Tool Not Found**: Make sure the package is installed and the command path is correct
+- **`npm error could not determine executable to run`**: versions 1.2.2 to 1.9.3 do not start with `npx -y @hydradb/mcp`. Use 1.10.0 or later. See [Upgrading from 1.9.x or older](#upgrading-from-19x-or-older).
+- **`npx -y @hydradb/mcp --version` prints no version** (it waits, or it says `HYDRADB_API_KEY ... is required`), or **`hydradb-mcp http` starts no HTTP server**: an old global copy runs (through npx, or as `hydradb-mcp`). Run `npm install -g @hydradb/mcp@latest`, or `npm uninstall -g @hydradb/mcp`.
+- **The same `could not determine executable to run` error after 1.10.0 is out** (or `npm error code ENOTCACHED`): your npm config probably sets `prefer-offline` or `offline` (check with `npm config get prefer-offline offline`), so npm uses its cached package list, which still names the old version. Run `npx -y --offline=false --prefer-offline=false @hydradb/mcp@latest --version` once. It prints `1.10.0` or later and exits. Then restart your client. Override both settings, even if only one is set: with both set, overriding one is not enough. If you have a global copy, run step 1 of [Upgrading](#upgrading-from-19x-or-older) again. Do not run `npm cache clean --force` when `offline=true`: npm then cannot find any package.
+- **`npm error code ETARGET`, `No matching version found for @hydradb/mcp@1.10.0`**: you changed a pin, but `prefer-offline=true` makes npm use its cached package list, which does not have 1.10.0. Run `npx -y --offline=false --prefer-offline=false @hydradb/mcp@latest --version` once, then restart your client. If you have a global copy, run step 1 again.
+- **`hydradb-mcp-http: command not found`**: the command is removed in 1.10.0. Use `hydradb-mcp http`.
 - **Debug Logging**: Set `HYDRADB_LOG_LEVEL=DEBUG` for verbose output
 
 ## Contributing / Developer Setup
@@ -926,15 +1003,21 @@ RUN_LIVE_TESTS=true HYDRADB_API_KEY=your-key HYDRADB_DATABASE=your-database npm 
 Get up and running quickly with the bootstrap script:
 
 ```bash
-git clone https://github.com/usecortex/hydradb-mcp.git
+git clone https://github.com/hydra-db/hydradb-mcp.git
 cd hydradb-mcp
 make bootstrap
 ```
 
-This will install dependencies, build the project, and create a `.env` file from `.env.example`. Edit `.env` with your HydraDB credentials, then:
+This installs dependencies, builds the project, and creates a `.env` file from `.env.example`. Edit `.env` with your HydraDB credentials. The server does not read `.env` itself, so load it into your shell first:
 
 ```bash
-make dev          # Start MCP server in dev mode (auto-reload)
+set -a; . ./.env; set +a
+```
+
+Then:
+
+```bash
+make dev          # Start the stdio server from the TypeScript source
 make test         # Run unit tests
 make test-all     # Run unit + integration tests
 make check-types  # Type-check without emitting

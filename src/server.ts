@@ -771,6 +771,19 @@ function collectionNamesOf(res: unknown): string[] | null {
 	return listed as string[];
 }
 
+/** The API's wording when a key's scope does not cover the route it called. */
+const SCOPE_DENIED = /scope does not permit/i;
+
+/** A 403 body with nothing in it: no body, `null`, a whitespace-only string or `{}`. */
+const emptyBodySchema = z.union([z.undefined(), z.null(), z.string().regex(/^\s*$/), z.object({}).strict()]);
+
+/** End `text` with one full stop, so a sentence can follow it. */
+function sentence(text: string): string {
+	const trimmed = text.trimEnd();
+
+	return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+}
+
 export function createHydraDBServer(
 	hydraOverride?: HydraDB,
 	/**
@@ -3520,15 +3533,37 @@ export function createHydraDBServer(
 		};
 	}
 
+	/**
+	 * Run a database write, adding write-permission advice to a 403 only when
+	 * the API's answer does not give another reason.
+	 *
+	 * The API answers 403 FORBIDDEN for more than one reason: a key whose scope
+	 * does not cover the route, and a plan that allows no further database.
+	 * Every 403 used to be explained as a read-only credential, which sent a
+	 * plan-limited user to reissue a key that was fine. So:
+	 * - a scope denial gets the advice;
+	 * - a 403 with an empty body may be a read-only credential, so it gets a hint;
+	 * - any other 403 is shown as the API worded it (already scrubbed and capped);
+	 * - anything that is not a 403 is rethrown unchanged.
+	 */
 	async function databaseWrite<T>(run: () => Promise<T>): Promise<T> {
 		try {
 			return await run();
 		} catch (error) {
-			if (error instanceof HydraWrapperError && error.status === 403) {
+			if (!(error instanceof HydraWrapperError) || error.status !== 403) throw error;
+
+			if (SCOPE_DENIED.test(error.message)) {
 				throw new Error(
-					`${error.message}. This operation requires database write permission. ` +
+					`${sentence(error.message)} This operation requires database write permission. ` +
 					"Read-only credentials cannot perform it; verify this credential's permissions " +
 					"or reconnect with write permission.",
+				);
+			}
+
+			if (emptyBodySchema.safeParse(error.body).success) {
+				throw new Error(
+					`${sentence(error.message)} If this credential is read-only, it cannot perform ` +
+					"database writes; verify its permissions or reconnect with write permission.",
 				);
 			}
 

@@ -1,13 +1,12 @@
 {
   "name": "@hydradb/mcp",
-  "version": "1.9.3",
+  "version": "1.10.0",
   "description": "MCP server for Hydra DB: State-of-the-art agentic memory with recall, ingest, and knowledge graph context",
   "license": "Apache-2.0",
   "type": "module",
   "main": "dist/index.js",
   "bin": {
-    "hydradb-mcp": "dist/index.js",
-    "hydradb-mcp-http": "dist/http.js"
+    "hydradb-mcp": "dist/cli.js"
   },
   "files": [
     "dist",
@@ -30,6 +29,7 @@
     "test:all": "npm run test:unit && npm run test:integration",
     "smoke": "node scripts/smoke-dist.mjs",
     "smoke:http": "node scripts/smoke-http.mjs",
+    "smoke:npx": "node scripts/smoke-npx.mjs",
     "check-pack": "node scripts/assert-pack-contents.mjs",
     "lint": "biome lint src tests conformance scripts e2e",
     "lint:anti-slop": "node scripts/lint-anti-slop-changed.mjs",
