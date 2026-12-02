@@ -144,6 +144,7 @@ test("a C1 control byte in a refused Host is escaped in the log line and the 421
 	// not send it, so the request goes over a raw socket.
 	const raw = await new Promise<string>((resolve, reject) => {
 		let data = "";
+
 		const socket = connect(port, "127.0.0.1", () => {
 			socket.end(Buffer.concat([
 				Buffer.from("GET /health HTTP/1.1\r\nHost: c1"),
@@ -151,6 +152,7 @@ test("a C1 control byte in a refused Host is escaped in the log line and the 421
 				Buffer.from("31mx.example\r\nConnection: close\r\n\r\n"),
 			]));
 		});
+
 		socket.setEncoding("utf8").on("data", (chunk: string) => {
 			data += chunk;
 		});

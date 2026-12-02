@@ -8,10 +8,12 @@
 
 const UNSAFE = /[\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
 
-/** `value` as JSON, with no character left that a terminal could act on. */
-export function quote(value: unknown): string {
-	return (JSON.stringify(value) ?? String(value)).replace(
-		UNSAFE,
-		(char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
-	);
+/** JSON text with every character a terminal could act on escaped as \uXXXX. */
+export function escapeJson(json: string): string {
+	return json.replace(UNSAFE, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
+/** `text` as a JSON string, safe to write to a terminal. */
+export function quote(text: string): string {
+	return escapeJson(JSON.stringify(text));
 }

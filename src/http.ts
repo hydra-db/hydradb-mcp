@@ -215,6 +215,7 @@ export function createHttpApp(config: HttpServerConfig): Express {
 						? `Refused a request with Host ${shown}: it is not in ALLOWED_HOSTS. Each refused Host is logged once.`
 						: "Refused a request with no Host header. This is logged once.",
 				);
+
 				if (loggedRefusedHosts.size === MAX_LOGGED_REFUSED_HOSTS) {
 					banner(
 						`Logged ${MAX_LOGGED_REFUSED_HOSTS} refused Hosts; further refused Hosts are not logged ` +
