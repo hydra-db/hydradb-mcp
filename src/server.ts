@@ -623,11 +623,7 @@ function collectionNamesOf(res: unknown): string[] | null {
 const SCOPE_DENIED = /scope does not permit/i;
 
 /** A 403 body with nothing in it: no body, an empty string or `{}`. */
-function isEmptyBody(body: unknown): boolean {
-	if (body == null || body === "") return true;
-
-	return typeof body === "object" && !Array.isArray(body) && Object.keys(body).length === 0;
-}
+const emptyBodySchema = z.union([z.undefined(), z.null(), z.literal(""), z.object({}).strict()]);
 
 /** End `text` with one full stop, so a sentence can follow it. */
 function sentence(text: string): string {
@@ -3031,7 +3027,7 @@ export function createHydraDBServer(
 				);
 			}
 
-			if (isEmptyBody(error.body)) {
+			if (emptyBodySchema.safeParse(error.body).success) {
 				throw new Error(
 					`${sentence(error.message)} If this credential is read-only, it cannot perform ` +
 					"database writes; verify its permissions or reconnect with write permission.",

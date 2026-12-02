@@ -48,6 +48,7 @@ const HTTP_FLAG_ENV = new Map([
 ]);
 
 const HELP = new Set(["--help", "-h"]);
+
 const VERSION = new Set(["--version", "-v", "-V"]);
 
 /** Longest env value a hint repeats. */

@@ -152,8 +152,10 @@ const JSONRPC_MISDIRECTED = -32000;
 
 /** Longest Host value a 421 answer or log line repeats. */
 const MAX_SHOWN_HOST = 200;
+
 /** How many distinct refused Host values the server logs at every log level. */
 const MAX_LOGGED_REFUSED_HOSTS = 100;
+
 /** A Host with a port: `name:8080` or `[::1]:8080`, not a bare IPv6 `[::1]`. */
 const HOST_HAS_PORT = /:\d+$/;
 
@@ -217,6 +219,7 @@ export function createHttpApp(config: HttpServerConfig): Express {
 			}
 
 			let message: string;
+
 			if (!host) {
 				message = "Misdirected request: the request has no Host header.";
 			} else if (HOST_HAS_PORT.test(host)) {
@@ -226,6 +229,7 @@ export function createHttpApp(config: HttpServerConfig): Express {
 				message = `Misdirected request: Host ${shown} is not in this server's ALLOWED_HOSTS. ` +
 					"If you run this server, add this host to ALLOWED_HOSTS as sent, with no port.";
 			}
+
 			res.status(421).json(jsonRpcError(JSONRPC_MISDIRECTED, message));
 			return;
 		}
@@ -524,6 +528,7 @@ export function createHttpApp(config: HttpServerConfig): Express {
 				"set ALLOWED_HOSTS/ALLOWED_ORIGINS and put it behind TLS. See SECURITY.md.",
 		);
 	}
+
 	for (const entry of allowedHosts) {
 		if (entry.includes("/")) {
 			banner(

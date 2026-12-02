@@ -118,6 +118,7 @@ test("a request with no Host header gets a 421 with no ALLOWED_HOSTS advice", as
 		});
 		socket.on("end", () => resolve(data)).on("error", reject);
 	});
+
 	assert.match(raw, /^HTTP\/1\.1 421 /);
 	const body = JSON.parse(raw.slice(raw.indexOf("\r\n\r\n") + 4));
 	assert.equal(body.error.message, "Misdirected request: the request has no Host header.");
@@ -146,6 +147,7 @@ test("the refused-Host log stops after 100 distinct values", async (t) => {
 	t.mock.method(console, "error", (line: string) => {
 		lines.push(line);
 	});
+
 	const app = createHttpApp({
 		port: 0,
 		bindAddress: "127.0.0.1",
@@ -153,9 +155,12 @@ test("the refused-Host log stops after 100 distinct values", async (t) => {
 		allowedHosts: buildAllowedHosts(0, []),
 		trustProxy: false,
 	});
+
 	const own = await new Promise<http.Server>((resolve) => {
 		const listening = app.listen(0, "127.0.0.1", () => resolve(listening));
 	});
+
+	// SAFETY: a server that is listening on TCP has an AddressInfo address.
 	const ownPort = (own.address() as AddressInfo).port;
 
 	try {
