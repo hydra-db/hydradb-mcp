@@ -35,6 +35,12 @@ jobs:
       - name: Smoke-test the built package
         run: npm run smoke
 
+      # smoke runs `node dist/index.js` and so skips npm's bin resolution. This
+      # packs the tarball and starts it with `npx -y <tarball>`, the form every
+      # client config uses.
+      - name: Smoke-test the package through npx
+        run: npm run smoke:npx
+
       # `files` decides what actually ships; a missing entry is invisible until
       # someone installs the package and it does not run.
       - name: Assert the tarball contents

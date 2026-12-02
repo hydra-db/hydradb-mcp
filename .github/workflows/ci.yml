@@ -54,6 +54,11 @@ jobs:
       - name: Build package
         run: npm run build
 
+      # Pack the package and start it with npx the way a client config does.
+      # A bin map npx cannot resolve passed the build and every other check.
+      - name: Smoke-test the package through npx
+        run: npm run smoke:npx
+
   test:
     runs-on: ubuntu-latest
     strategy:

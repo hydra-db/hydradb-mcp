@@ -30,6 +30,7 @@
     "test:all": "npm run test:unit && npm run test:integration",
     "smoke": "node scripts/smoke-dist.mjs",
     "smoke:http": "node scripts/smoke-http.mjs",
+    "smoke:npx": "node scripts/smoke-npx.mjs",
     "check-pack": "node scripts/assert-pack-contents.mjs",
     "lint": "biome lint src tests conformance scripts e2e",
     "lint:anti-slop": "node scripts/lint-anti-slop-changed.mjs",

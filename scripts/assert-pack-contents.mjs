@@ -41,4 +41,26 @@ for (const [name, path] of Object.entries(bin ?? {})) {
 	}
 }
 
+// `npx -y @hydradb/mcp` gives no command name. npm then runs the only target
+// in `bin`, or the command named after the package without its scope, and
+// fails with "could not determine executable to run" for any other map
+// (libnpmexec get-bin-from-manifest.js). 1.2.2 to 1.9.3 shipped two commands
+// and broke every documented client config. scripts/smoke-npx.mjs proves the
+// same thing end to end; this check needs no network.
+const name = JSON.parse(
+	execFileSync("node", ["-p", "JSON.stringify(require('./package.json').name)"], {
+		encoding: "utf8",
+	}),
+);
+
+const unscoped = name.replace(/^@[^/]+\//, "");
+
+if (new Set(Object.values(bin ?? {})).size !== 1 && !bin?.[unscoped]) {
+	console.error(
+		`[assert-pack] npx ${name} cannot pick a command from bin ${JSON.stringify(bin)}: ` +
+			`keep one command, or add one named "${unscoped}"`,
+	);
+	process.exit(1);
+}
+
 console.error(`[assert-pack] OK: ${files.length} files, all required entries present`);
