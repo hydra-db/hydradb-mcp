@@ -41,6 +41,7 @@ import {
 	type ResolvedIdentity,
 } from "./http-config.js";
 import { logger } from "./logger.js";
+import { quote } from "./quote.js";
 import {
 	introspect,
 	isAccessToken,
@@ -150,6 +151,18 @@ const JSONRPC_BAD_REQUEST = -32602;
 const JSONRPC_INTERNAL_ERROR = -32603;
 const JSONRPC_MISDIRECTED = -32000;
 
+/** Longest Host value a 421 answer or log line repeats. */
+const MAX_SHOWN_HOST = 200;
+
+/** How many distinct refused Host values the server logs at every log level. */
+const MAX_LOGGED_REFUSED_HOSTS = 100;
+
+/**
+ * A Host with a port: `name:8080` or `[::1]:8080`, not a bare IPv6 `[::1]`.
+ * An empty port (`name:`) counts too, because the Host as sent has the colon.
+ */
+const HOST_HAS_PORT = /:\d*$/;
+
 /**
  * Build the Express app for the HTTP transport.
  *
@@ -182,16 +195,53 @@ export function createHttpApp(config: HttpServerConfig): Express {
 	// check is the operator's ALLOWED_HOSTS plus loopback; a hosted deployment
 	// adds its public hostname. 421 Misdirected Request is the status for "this
 	// server does not answer to that authority".
+	// One stderr line per distinct refused Host, at every log level, so the
+	// operator sees what to add to ALLOWED_HOSTS. The Set is capped, so a
+	// scanner that sends many Host values cannot flood the log.
+	const loggedRefusedHosts = new Set<string>();
+
 	app.use((req, res, next) => {
 		const host = req.headers.host;
 		if (!host || !allowedHosts.has(host.toLowerCase())) {
-			logger.warn("rejected request with disallowed Host header", {
-				host,
-				path: req.path,
-			});
-			res
-				.status(421)
-				.json(jsonRpcError(JSONRPC_MISDIRECTED, "Misdirected request"));
+			// Names the refused Host (the client sent it, so it is no secret) and
+			// the setting to change. The allowlist itself is not listed.
+			const shown = host ? quote(host.length > MAX_SHOWN_HOST ? `${host.slice(0, MAX_SHOWN_HOST)}…` : host) : "";
+			const key = host?.toLowerCase() ?? "";
+
+			if (!loggedRefusedHosts.has(key) && loggedRefusedHosts.size < MAX_LOGGED_REFUSED_HOSTS) {
+				loggedRefusedHosts.add(key);
+				banner(
+					host
+						? `Refused a request with Host ${shown}: it is not in ALLOWED_HOSTS. Each refused Host is logged once.`
+						: "Refused a request with no Host header. This is logged once.",
+				);
+
+				if (loggedRefusedHosts.size === MAX_LOGGED_REFUSED_HOSTS) {
+					banner(
+						`Logged ${MAX_LOGGED_REFUSED_HOSTS} refused Hosts; further refused Hosts are not logged ` +
+							"(set HYDRADB_LOG_LEVEL=WARN to log each one).",
+					);
+				}
+			} else {
+				logger.warn("rejected request with disallowed Host header", {
+					host,
+					path: req.path,
+				});
+			}
+
+			let message: string;
+
+			if (!host) {
+				message = "Misdirected request: the request has no Host header.";
+			} else if (HOST_HAS_PORT.test(host)) {
+				message = `Misdirected request: Host ${shown} is not in this server's ALLOWED_HOSTS. ` +
+					"If you run this server, add this host and port to ALLOWED_HOSTS.";
+			} else {
+				message = `Misdirected request: Host ${shown} is not in this server's ALLOWED_HOSTS. ` +
+					"If you run this server, add this host to ALLOWED_HOSTS as sent, with no port.";
+			}
+
+			res.status(421).json(jsonRpcError(JSONRPC_MISDIRECTED, message));
 			return;
 		}
 		next();
@@ -489,6 +539,16 @@ export function createHttpApp(config: HttpServerConfig): Express {
 				"set ALLOWED_HOSTS/ALLOWED_ORIGINS and put it behind TLS. See SECURITY.md.",
 		);
 	}
+
+	for (const entry of allowedHosts) {
+		// The allowlist is an exact lookup: no scheme, path, wildcard or subnet.
+		if (entry.includes("/") || entry.includes("*")) {
+			banner(
+				`WARNING: ALLOWED_HOSTS entry ${quote(entry)} contains a scheme, path, wildcard or range, so it ` +
+					'never matches a Host header. Entries must be exact host[:port], for example "mcp.example.com".',
+			);
+		}
+	}
 	if (allowsAllOrigins) {
 		banner('WARNING: ALLOWED_ORIGINS contains "*" — any website may call this server. See SECURITY.md.');
 	}
@@ -599,15 +659,8 @@ function main(): void {
 	installLifecycle(httpServer);
 }
 
-// Only auto-start when run as a script, so tests can import `createHttpApp`
-// without binding a port. Covers `node dist/http.js`, `tsx src/http.ts`, and
-// the Docker entrypoint.
-const invokedAsScript =
-	import.meta.url === `file://${process.argv[1]}` ||
-	process.argv[1]?.endsWith("/http.js") ||
-	process.argv[1]?.endsWith("/http.ts");
-
-if (invokedAsScript) {
+/** Start the HTTP server. `hydradb-mcp http` (src/cli.ts) calls this. */
+export function startHttpServer(): void {
 	try {
 		main();
 	} catch (error) {
@@ -615,6 +668,17 @@ if (invokedAsScript) {
 		process.exitCode = 1;
 	}
 }
+
+// Only auto-start when run as a script, so tests can import `createHttpApp`
+// without binding a port. Covers `node dist/http.js`, `tsx src/http.ts`, and
+// the Docker entrypoint. A bin link has a different path in argv[1] and does
+// not match, so the package command goes through src/cli.ts instead.
+const invokedAsScript =
+	import.meta.url === `file://${process.argv[1]}` ||
+	process.argv[1]?.endsWith("/http.js") ||
+	process.argv[1]?.endsWith("/http.ts");
+
+if (invokedAsScript) startHttpServer();
 
 // Re-exported so callers importing the HTTP entry point get the config helpers
 // from one place.

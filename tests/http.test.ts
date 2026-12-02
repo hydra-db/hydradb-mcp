@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import http from "node:http";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, connect } from "node:net";
 import { after, before, test } from "node:test";
 
 import { createHttpApp } from "../src/http.js";
@@ -79,9 +79,183 @@ test("GET /health returns ok on an allowed host", async () => {
 });
 
 test("a disallowed Host header is refused with 421", async () => {
+	const res = await request("GET", "/health", { host: "evil.example.com:8443" });
+	assert.equal(res.status, 421);
+	assert.equal(
+		JSON.parse(res.body).error.message,
+		'Misdirected request: Host "evil.example.com:8443" is not in this server\'s ALLOWED_HOSTS. ' +
+			"If you run this server, add this host and port to ALLOWED_HOSTS.",
+	);
+	assert.doesNotMatch(res.body, /mcp\.hydradb\.com|127\.0\.0\.1/, "the allowlist is not listed");
+});
+
+test("a refused Host with no port is to be added as sent, not with a port", async () => {
 	const res = await request("GET", "/health", { host: "evil.example.com" });
 	assert.equal(res.status, 421);
-	assert.equal(JSON.parse(res.body).error.message, "Misdirected request");
+	assert.equal(
+		JSON.parse(res.body).error.message,
+		'Misdirected request: Host "evil.example.com" is not in this server\'s ALLOWED_HOSTS. ' +
+			"If you run this server, add this host to ALLOWED_HOSTS as sent, with no port.",
+	);
+});
+
+test("a refused Host with an empty port is to be added with host and port", async () => {
+	const res = await request("GET", "/health", { host: "evil.example.com:" });
+	assert.equal(res.status, 421);
+	assert.equal(
+		JSON.parse(res.body).error.message,
+		'Misdirected request: Host "evil.example.com:" is not in this server\'s ALLOWED_HOSTS. ' +
+			"If you run this server, add this host and port to ALLOWED_HOSTS.",
+	);
+});
+
+test("a long refused Host is cut at 200 characters with an ellipsis", async () => {
+	const host = `${"a".repeat(250)}.example.com`;
+	const res = await request("GET", "/health", { host });
+	assert.equal(res.status, 421);
+	const message: string = JSON.parse(res.body).error.message;
+	assert.ok(message.includes(`Host "${"a".repeat(200)}…" is not`), message);
+	assert.ok(!message.includes("a".repeat(201)), "cut at 200");
+});
+
+test("a request with no Host header gets a 421 with no ALLOWED_HOSTS advice", async () => {
+	// HTTP/1.0 allows a request with no Host; Node's client always sends one.
+	const raw = await new Promise<string>((resolve, reject) => {
+		let data = "";
+		const socket = connect(port, "127.0.0.1", () => socket.end("GET /health HTTP/1.0\r\n\r\n"));
+		socket.setEncoding("utf8").on("data", (chunk: string) => {
+			data += chunk;
+		});
+		socket.on("end", () => resolve(data)).on("error", reject);
+	});
+
+	assert.match(raw, /^HTTP\/1\.1 421 /);
+	const body = JSON.parse(raw.slice(raw.indexOf("\r\n\r\n") + 4));
+	assert.equal(body.error.message, "Misdirected request: the request has no Host header.");
+});
+
+test("a C1 control byte in a refused Host is escaped in the log line and the 421", async (t) => {
+	const lines: string[] = [];
+	t.mock.method(console, "error", (line: string) => {
+		lines.push(line);
+	});
+
+	// Byte 0x9B decodes (latin1) to U+009B, the 8-bit CSI. Node's client will
+	// not send it, so the request goes over a raw socket.
+	const raw = await new Promise<string>((resolve, reject) => {
+		let data = "";
+
+		const socket = connect(port, "127.0.0.1", () => {
+			socket.end(Buffer.concat([
+				Buffer.from("GET /health HTTP/1.1\r\nHost: c1"),
+				Buffer.from([0x9b]),
+				Buffer.from("31mx.example\r\nConnection: close\r\n\r\n"),
+			]));
+		});
+
+		socket.setEncoding("utf8").on("data", (chunk: string) => {
+			data += chunk;
+		});
+		socket.on("end", () => resolve(data)).on("error", reject);
+	});
+
+	assert.match(raw, /^HTTP\/1\.1 421 /);
+	assert.deepEqual(lines, [
+		'[hydradb-mcp] Refused a request with Host "c1\\u009b31mx.example": it is not in ALLOWED_HOSTS. Each refused Host is logged once.',
+	]);
+	assert.ok(raw.includes('Host \\"c1\\\\u009b31mx.example\\"'), raw);
+});
+
+test("each distinct refused Host is logged once at every log level, naming ALLOWED_HOSTS only", async (t) => {
+	const lines: string[] = [];
+	t.mock.method(console, "error", (line: string) => {
+		lines.push(line);
+	});
+
+	await request("GET", "/health", { host: "logged-once.example" });
+	await request("GET", "/health", { host: "logged-once.example" });
+	await request("GET", "/health", { host: "LOGGED-ONCE.example" });
+	await request("GET", "/health", { host: "other.example:9000" });
+
+	assert.deepEqual(lines, [
+		'[hydradb-mcp] Refused a request with Host "logged-once.example": it is not in ALLOWED_HOSTS. Each refused Host is logged once.',
+		'[hydradb-mcp] Refused a request with Host "other.example:9000": it is not in ALLOWED_HOSTS. Each refused Host is logged once.',
+	]);
+	assert.doesNotMatch(lines.join("\n"), /mcp\.hydradb\.com|127\.0\.0\.1/, "the allowlist is not logged");
+});
+
+test("the refused-Host log stops after 100 distinct values", async (t) => {
+	const lines: string[] = [];
+	t.mock.method(console, "error", (line: string) => {
+		lines.push(line);
+	});
+
+	const app = createHttpApp({
+		port: 0,
+		bindAddress: "127.0.0.1",
+		allowedOrigins: [],
+		allowedHosts: buildAllowedHosts(0, []),
+		trustProxy: false,
+	});
+
+	const own = await new Promise<http.Server>((resolve) => {
+		const listening = app.listen(0, "127.0.0.1", () => resolve(listening));
+	});
+
+	// SAFETY: a server that is listening on TCP has an AddressInfo address.
+	const ownPort = (own.address() as AddressInfo).port;
+
+	try {
+		for (let i = 0; i < 150; i++) {
+			await new Promise<void>((resolve, reject) => {
+				http.get({ host: "127.0.0.1", port: ownPort, path: "/health", headers: { host: `scan${i}.example` } }, (res) => {
+					res.resume().on("end", resolve);
+				}).on("error", reject);
+			});
+		}
+	} finally {
+		own.close();
+	}
+
+	assert.equal(lines.filter((line) => line.includes("Refused a request")).length, 100);
+	assert.equal(
+		lines.at(-1),
+		"[hydradb-mcp] Logged 100 refused Hosts; further refused Hosts are not logged (set HYDRADB_LOG_LEVEL=WARN to log each one).",
+	);
+	assert.equal(lines.length, 101, "the cap line is written once");
+});
+
+test("an ALLOWED_HOSTS entry with a scheme, path, wildcard or range is warned about at startup", (t) => {
+	const lines: string[] = [];
+	t.mock.method(console, "error", (line: string) => {
+		lines.push(line);
+	});
+	createHttpApp({
+		port: 0,
+		bindAddress: "127.0.0.1",
+		allowedOrigins: [],
+		allowedHosts: buildAllowedHosts(8080, [
+			"https://mcp.example.com",
+			"mcp.example.com/mcp",
+			"*.example.com",
+			"10.0.0.0/8",
+			"ok.example.com",
+			"mcp.example.com:443",
+			"[::1]:9000",
+		]),
+		trustProxy: false,
+	});
+
+	const warning = (entry: string) =>
+		`[hydradb-mcp] WARNING: ALLOWED_HOSTS entry "${entry}" contains a scheme, path, wildcard or range, so it never ` +
+		'matches a Host header. Entries must be exact host[:port], for example "mcp.example.com".';
+
+	assert.deepEqual(lines, [
+		warning("https://mcp.example.com"),
+		warning("mcp.example.com/mcp"),
+		warning("*.example.com"),
+		warning("10.0.0.0/8"),
+	]);
 });
 
 test("the configured public host is accepted", async () => {
