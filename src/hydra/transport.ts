@@ -80,7 +80,7 @@ export interface RawRequestOptions {
 	 * every connection.
 	 */
 	maxResponseBytes?: number;
-	/** What to do instead, appended to the too-large error. */
+	/** What to do instead, appended to the too-large error of a 2xx answer. */
 	tooLargeAdvice?: string;
 }
 
@@ -178,8 +178,8 @@ async function attemptRaw<T>(
  * The response body as text, read no further than `maxResponseBytes`.
  *
  * Past the cap the stream is cancelled, so the rest is never downloaded or
- * held. The error has no status and no cause, so it is not retried: the same
- * request would return the same body.
+ * held. On a 2xx the error has no status and no cause, so it is not retried:
+ * the same request would return the same body.
  */
 async function readBody(response: Response, path: string, opts?: RawRequestOptions): Promise<string> {
 	const limit = opts?.maxResponseBytes;
@@ -200,10 +200,17 @@ async function readBody(response: Response, path: string, opts?: RawRequestOptio
 		if (total > limit) {
 			await reader.cancel().catch(() => {});
 
+			// The advice describes a successful answer. A failure this large
+			// is reported as a failure, and its outcome is not guessed.
+			const advice = response.ok ? opts?.tooLargeAdvice : "The request failed; its error body was not read.";
+
 			throw new HydraWrapperError(
 				`Hydra DB ${path} → ${response.status}: the response is larger than ${formatBytes(limit)}, ` +
-					`so it was not read.${opts?.tooLargeAdvice ? ` ${opts.tooLargeAdvice}` : ""}`,
+					`so it was not read.${advice ? ` ${advice}` : ""}`,
 				path,
+				// A failure keeps its status, so the retry policy treats it as that
+				// status. A 2xx gets none: reading the same body again cannot help.
+				response.ok ? undefined : { status: response.status, headers: response.headers },
 			);
 		}
 

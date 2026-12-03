@@ -2272,10 +2272,13 @@ export function createHydraDBServer(
 
 		// OSS-121: unset reads the knowledge graph, but an id from hydradb_query
 		// or hydradb_list is often a memory. Look there before saying "none".
-		// Only on a first page: a cursor belongs to the graph that issued it.
+		// Only for an id: a collection read with `kind` unset is the knowledge
+		// graph, as documented. Only on a first page: a cursor belongs to the
+		// graph that issued it.
+		const fallBack = args.kind == null && args.id != null && args.cursor == null;
 		let foundIn: "memory" | undefined;
 
-		if (args.kind == null && args.cursor == null && res.relations.length === 0) {
+		if (fallBack && res.relations.length === 0) {
 			const memory = await read("memory");
 
 			if (memory.relations.length > 0) {
@@ -2328,10 +2331,14 @@ export function createHydraDBServer(
 		};
 
 		if (relations.length === 0) {
-			const looked =
-				args.kind == null
-					? " in the knowledge graph or the memory graph"
-					: ` in the ${args.kind} graph (the other graph was not read; leave \`kind\` unset to read both)`;
+			// Name the graphs actually read, and how to read the other one.
+			const looked = fallBack
+				? " in the knowledge graph or the memory graph"
+				: args.kind == null
+					? ' in the knowledge graph (memories have their own graph: pass kind: "memory")'
+					: args.kind === "knowledge"
+						? ' in the knowledge graph (the memory graph was not read: pass kind: "memory" for it)'
+						: ' in the memory graph (the knowledge graph was not read: pass kind: "knowledge" for it)';
 
 			return structuredResult(
 				args.cursor != null
@@ -2581,7 +2588,16 @@ export function createHydraDBServer(
 		if (args.kind == null && (res.sources ?? []).length === 0) {
 			const memory = await read("memory");
 
-			if (memory.success && (memory.sources ?? []).length > 0) {
+			// Knowledge has no such item, and memory could not be checked: that is
+			// not "not found", so it is reported as the failure it is.
+			if (!memory.success) {
+				return errorResult(
+					`Could not read the subgraph of ${id}: knowledge has no item with this id, and the memory read failed: ` +
+						`${memory.message || "unknown error"}`,
+				);
+			}
+
+			if ((memory.sources ?? []).length > 0) {
 				res = memory;
 				foundIn = "memory";
 			}
@@ -2591,9 +2607,9 @@ export function createHydraDBServer(
 
 		if (members.length === 0) {
 			const looked =
-				args.kind == null
-					? "in knowledge or in memory"
-					: `as ${args.kind === "memory" ? "a memory" : "knowledge"}`;
+				args.kind != null
+					? `as ${args.kind === "memory" ? "a memory" : "knowledge"}`
+					: "in knowledge or in memory";
 
 			const other = args.kind === "memory" ? "knowledge" : "memory";
 
@@ -3522,11 +3538,15 @@ export function createHydraDBServer(
 			// LIMIT". For a bulk write that is the wrong fix: the batch is slow
 			// because each row scans the collection for its endpoints.
 			if (error instanceof HydraWrapperError && /execution time budget/i.test(error.message)) {
-				throw new Error(
+				// The same error with advice added: status, body and headers stay, so
+				// failure analytics still classify it by its HTTP status.
+				throw new HydraWrapperError(
 					`${error.message} This is a server-side timeout, not a problem with the query text, and ` +
 						"nothing in this request was written. For a bulk write, LIMIT does not help: create the " +
 						"index once with `CREATE INDEX FOR (n:Label) ON (n.id)` for each label you MATCH on, then " +
 						"send smaller batches (about 500 rows).",
+					error.path,
+					{ status: error.status, body: error.body, headers: error.headers, cause: error },
 				);
 			}
 
@@ -3545,7 +3565,7 @@ export function createHydraDBServer(
 				"0 rows. For a read that means nothing matched; for a write with no RETURN " +
 				"clause it is the expected result and the write has been applied — do not " +
 				"re-run it to check.",
-				{ database: scope.database, collection: scope.collection, rows: [], row_count: 0 },
+				{ database: scope.database, collection: scope.collection, rows: [], row_count: 0, rows_shown: 0, truncated: false },
 			);
 		}
 
@@ -4715,6 +4735,8 @@ export function createHydraDBServer(
 		has_more: z.boolean(),
 		next_cursor: z.number().nullable(),
 		next_args: z.record(z.unknown()).optional(),
+		/** The graph the page came from; null when `kind` was unset and the knowledge read answered. */
+		kind: z.enum(["memory", "knowledge"]).nullable(),
 	};
 
 	const inspectSchema = {
@@ -4940,6 +4962,8 @@ export function createHydraDBServer(
 		collection: z.string(),
 		rows: z.array(z.record(z.unknown())),
 		row_count: z.number(),
+		rows_shown: z.number(),
+		truncated: z.boolean(),
 	};
 
 	// The MCP spec defaults `destructiveHint` to TRUE for any non-readonly tool,

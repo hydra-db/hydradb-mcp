@@ -268,7 +268,7 @@ const PARAM = {
 		"Which graph to read: 'knowledge' or 'memory'. The two graphs are separate. Leave it " +
 		"unset for an id from hydradb_query or hydradb_list: the tool reads the knowledge graph, " +
 		"and when that has nothing for the id it reads the memory graph and says so. Without " +
-		"an id, unset reads the knowledge graph only.",
+		"an id, unset reads the knowledge graph only; pass 'memory' for the memory graph.",
 	relations_limit:
 		"How many relations to return (1-200, default 50). The result says when more exist " +
 		"and which `cursor` reads the next page.",

@@ -11,25 +11,33 @@ import { HydraDBError } from "@hydradb/sdk";
 import type { HydraDBClient } from "@hydradb/sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { z } from "zod";
 
+import { type JsonValue, jsonValue } from "../src/adapters.js";
 import { TOOL_DESCRIPTIONS } from "../src/descriptions.js";
+import { MAX_QUERY_RESPONSE_BYTES } from "../src/hydra/graph.js";
 import { GraphResource, HydraDB, HydraWrapperError } from "../src/hydra/index.js";
 import type { GraphRow } from "../src/hydra/index.js";
-import { MAX_QUERY_RESPONSE_BYTES } from "../src/hydra/graph.js";
 import { restHintsToTools } from "../src/rest-hints.js";
 import { createHydraDBServer } from "../src/server.js";
 import { TOOL_NAMES } from "../src/tool-names.js";
 
-type Call = { method: string; args: Record<string, unknown> };
+/** Request fields as the wrapper hands them to the SDK; it leaves unset ones `undefined`. */
+type Fields = { [key: string]: JsonValue | undefined };
+
+type Call = { method: string; args: Fields };
+
+/** What a faked SDK method answers: a payload, or an error to throw. */
+type Answer = JsonValue | Error;
 
 /** Each SDK method answers with `respond(method, args)`; every call is recorded. */
-function mockHydra(respond: (method: string, args: Record<string, unknown>) => unknown) {
+function mockHydra(respond: (method: string, args: Fields) => Answer) {
 	const calls: Call[] = [];
 
-	const method = (name: string) => async (args?: Record<string, unknown>) => {
-		calls.push({ method: name, args: args ?? {} });
+	const method = (name: string) => async (args: Fields = {}) => {
+		calls.push({ method: name, args });
 
-		const data = respond(name, args ?? {});
+		const data = respond(name, args);
 
 		if (data instanceof Error) throw data;
 
@@ -49,35 +57,52 @@ function mockHydra(respond: (method: string, args: Record<string, unknown>) => u
 			stats: method("stats"),
 			collections: method("collections"),
 		},
-	} as unknown as HydraDBClient;
+	};
 
-	const hydra = new HydraDB({ token: "t", database: "db_test", collection: "col_test" }, sdk);
+	// SAFETY: every SDK method these tests reach is present, and each answers with the SDK's `{ data, success }` envelope.
+	const hydra = new HydraDB({ token: "t", database: "db_test", collection: "col_test" }, sdk as HydraDBClient);
 
 	// The subgraph read takes the raw HTTP path, so it is stubbed on the resource.
-	(hydra.context as unknown as { subgraph: unknown }).subgraph = async (args: Record<string, unknown>) => {
-		calls.push({ method: "subgraph", args });
+	Object.assign(hydra.context, {
+		subgraph: async (args: Fields) => {
+			calls.push({ method: "subgraph", args });
 
-		return respond("subgraph", args);
-	};
+			return respond("subgraph", args);
+		},
+	});
 
 	return { hydra, calls };
 }
 
-async function call(hydra: HydraDB, name: string, args: Record<string, unknown>, graph?: boolean) {
+const toolResult = z.object({
+	content: z.array(z.object({ type: z.string(), text: z.string().optional() })),
+	structuredContent: z.record(jsonValue).optional(),
+	isError: z.boolean().optional(),
+});
+
+async function call(hydra: HydraDB, name: string, args: Fields, graph?: boolean) {
 	const server = createHydraDBServer(
 		hydra,
 		graph ? { database: "graph_db", collection: "graph_col", enabled: true } : undefined,
 	);
+
 	const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 	const client = new Client({ name: "test", version: "0.0.0" });
+
 	await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
 
 	try {
-		const result = await client.callTool({ name, arguments: args });
+		// Discover first, as real clients do: the client then validates every
+		// result against the tool's declared outputSchema.
+		await client.listTools();
+
+		// Through JSON, as on a real transport: the in-memory one keeps a key whose value is undefined.
+		const wire: string = JSON.stringify(await client.callTool({ name, arguments: args }));
+		const result = toolResult.parse(JSON.parse(wire));
 
 		return {
-			text: (result.content as { text: string }[])[0]?.text ?? "",
-			structured: (result.structuredContent ?? {}) as Record<string, unknown>,
+			text: result.content[0]?.text ?? "",
+			structured: result.structuredContent ?? {},
 			isError: result.isError === true,
 		};
 	} finally {
@@ -85,11 +110,11 @@ async function call(hydra: HydraDB, name: string, args: Record<string, unknown>,
 	}
 }
 
-const kindOf = (c: Call) => (c.args.kind ?? c.args.type) as string | undefined;
+const kindOf = (c: Call) => c.args.kind ?? c.args.type;
 
 // --- OSS-121: kind defaults ---
 
-const subgraphResult = (sources: Record<string, unknown>[]) => ({
+const subgraphResult = (sources: JsonValue[]) => ({
 	seed_source_id: "m1",
 	sources,
 	relations: [],
@@ -156,7 +181,7 @@ test("hydradb_relations falls back to the memory graph for an id and pages it th
 	assert.match(text, /These are memory-graph relations/);
 	assert.match(text, /pass cursor=42 with kind: "memory"/);
 	assert.equal(structured.kind, "memory");
-	assert.equal((structured.next_args as { kind?: string }).kind, "memory");
+	assert.equal(z.object({ kind: z.string() }).parse(structured.next_args).kind, "memory");
 });
 
 test("hydradb_relations does not fall back on a later page or with an explicit kind", async () => {
@@ -174,6 +199,51 @@ test("hydradb_relations for a collection says it read the knowledge graph only",
 	const { text } = await call(hydra, TOOL_NAMES.RELATIONS, {});
 
 	assert.match(text, /This is the knowledge graph only\. Memories have their own graph: pass kind: "memory"/);
+});
+
+test("hydradb_relations for a collection with kind unset stays on the knowledge graph", async () => {
+	// Memory has relations, knowledge has none: the documented answer is still the knowledge graph.
+	const { hydra, calls } = mockHydra((_m, args) =>
+		args.type === "memory"
+			? { relations: [triplet("Priya", "leads", "Atlas")], isTruncated: false }
+			: { relations: [], isTruncated: false },
+	);
+
+	const { text, structured } = await call(hydra, TOOL_NAMES.RELATIONS, {});
+
+	assert.deepEqual(calls.map(kindOf), [undefined]);
+	assert.match(text, /No graph relations for this collection in the knowledge graph \(memories have their own graph: pass kind: "memory"\)/);
+	assert.equal(structured.kind, null);
+});
+
+test("hydradb_relations with an explicit kind names the graph it did not read", async () => {
+	const { hydra } = mockHydra(() => ({ relations: [], isTruncated: false }));
+
+	const { text } = await call(hydra, TOOL_NAMES.RELATIONS, { id: "m1", kind: "memory" });
+
+	assert.match(text, /in the memory graph \(the knowledge graph was not read: pass kind: "knowledge" for it\)/);
+});
+
+test("hydradb_subgraph reports a failed memory read as a failure, not as 'not found'", async () => {
+	const { hydra } = mockHydra((_m, args) =>
+		args.kind === "memory" ? { ...subgraphResult([]), success: false, message: "graph unavailable" } : subgraphResult([]),
+	);
+
+	const { text, isError } = await call(hydra, TOOL_NAMES.SUBGRAPH, { id: "m1" });
+
+	assert.equal(isError, true);
+	assert.match(text, /knowledge has no item with this id, and the memory read failed: graph unavailable/);
+	assert.doesNotMatch(text, /No item with id/);
+});
+
+test("hydradb_graph_query passes the declared output schema with zero rows too", async () => {
+	const hydra = mockGraph(async () => []);
+
+	const { structured, isError } = await call(hydra, TOOL_NAMES.GRAPH_QUERY, { query: "MATCH (n:None) RETURN n.id AS id" }, true);
+
+	assert.equal(isError, false);
+	assert.equal(structured.rows_shown, 0);
+	assert.equal(structured.truncated, false);
 });
 
 test("hydradb_query shows each chunk's kind, so the id can go to a tool that takes one", async () => {
@@ -338,7 +408,7 @@ test("restHintsToTools maps each REST next step to its tool", () => {
 });
 
 test("the ingest description no longer contradicts the ingest behaviour", () => {
-	const ingest = TOOL_DESCRIPTIONS[TOOL_NAMES.INGEST].params as Record<string, string>;
+	const ingest = z.record(z.string()).parse(TOOL_DESCRIPTIONS[TOOL_NAMES.INGEST].params);
 
 	// is_markdown is refused with knowledge, so it must say so.
 	assert.match(ingest.is_markdown!, /Memory only/);
@@ -351,7 +421,7 @@ test("the ingest description no longer contradicts the ingest behaviour", () => 
 });
 
 test("the database_create description states the name rule", () => {
-	const create = TOOL_DESCRIPTIONS[TOOL_NAMES.DATABASE_CREATE].params as Record<string, string>;
+	const create = z.record(z.string()).parse(TOOL_DESCRIPTIONS[TOOL_NAMES.DATABASE_CREATE].params);
 
 	assert.match(create.database!, /lowercase letters, digits, '-' and '_', at most 255 characters/);
 });
@@ -359,10 +429,10 @@ test("the database_create description states the name rule", () => {
 // --- OSS-133 and ENG-5596: graph text and limits ---
 
 function mockGraph(query: (q: string) => Promise<GraphRow[]>) {
-	const sdk = { query: async () => ({ data: { chunks: [] }, success: true }), context: {} } as unknown as HydraDBClient;
-	const hydra = new HydraDB({ token: "t", database: "db_test" }, sdk);
+	const { hydra } = mockHydra(() => ({ chunks: [] }));
 
-	(hydra as { graph: unknown }).graph = { query: (args: { query: string }) => query(args.query) };
+	// Only `query` is reached by hydradb_graph_query.
+	Object.assign(hydra, { graph: { query: (args: { query: string }) => query(args.query) } });
 
 	return hydra;
 }
@@ -384,7 +454,7 @@ test("hydradb_graph_query bounds structured rows by size, and says so", async ()
 
 	const { structured } = await call(hydra, TOOL_NAMES.GRAPH_QUERY, { query: "MATCH (n) RETURN n.id AS id, n.blob AS blob" }, true);
 
-	const rows = structured.rows as unknown[];
+	const rows = z.array(jsonValue).parse(structured.rows);
 
 	assert.equal(structured.row_count, 10);
 	assert.equal(rows.length, 3, "100,000 characters hold three 30,000-character rows");
@@ -413,7 +483,7 @@ test("the graph client stops reading a response past 16 MB instead of holding al
 	const chunk = new Uint8Array(1024 * 1024).fill(0x20);
 	let pulled = 0;
 
-	globalThis.fetch = (async () =>
+	globalThis.fetch = async () =>
 		new Response(
 			new ReadableStream<Uint8Array>({
 				pull(controller) {
@@ -425,23 +495,50 @@ test("the graph client stops reading a response past 16 MB instead of holding al
 				},
 			}),
 			{ status: 200 },
-		)) as typeof fetch;
+		);
 
 	try {
 		const graph = new GraphResource({ token: "t", maxRetries: 0 });
 
-		await assert.rejects(
-			() => graph.query({ database: "d", collection: "c", query: "UNWIND range(1, 50000000) AS x RETURN x" }),
-			(err: unknown) => {
-				assert.ok(err instanceof HydraWrapperError);
-				assert.match(err.message, /the response is larger than 16 MB, so it was not read/);
-				assert.match(err.message, /HydraDB does not cap results/);
+		const failure = await graph
+			.query({ database: "d", collection: "c", query: "UNWIND range(1, 50000000) AS x RETURN x" })
+			.then(() => undefined, (error: Error) => error);
 
-				return true;
-			},
-		);
+		assert.ok(failure instanceof HydraWrapperError);
+		assert.match(failure.message, /the response is larger than 16 MB, so it was not read/);
+		assert.match(failure.message, /HydraDB does not cap results/);
 
 		assert.ok(pulled <= MAX_QUERY_RESPONSE_BYTES / chunk.byteLength + 3, `read ${pulled} MB`);
+	} finally {
+		globalThis.fetch = original;
+	}
+});
+
+test("an oversized error response is a failure with its status, and claims nothing was applied", async () => {
+	const original = globalThis.fetch;
+	const chunk = new Uint8Array(1024 * 1024).fill(0x20);
+
+	globalThis.fetch = async () =>
+		new Response(
+			new ReadableStream<Uint8Array>({
+				pull(controller) {
+					controller.enqueue(chunk);
+				},
+			}),
+			{ status: 400 },
+		);
+
+	try {
+		const graph = new GraphResource({ token: "t", maxRetries: 0 });
+
+		const failure = await graph
+			.query({ database: "d", collection: "c", query: "RETURN 1 AS x" })
+			.then(() => undefined, (error: Error) => error);
+
+		assert.ok(failure instanceof HydraWrapperError);
+		assert.equal(failure.status, 400);
+		assert.match(failure.message, /→ 400: the response is larger than 16 MB, so it was not read\. The request failed/);
+		assert.doesNotMatch(failure.message, /has been applied/);
 	} finally {
 		globalThis.fetch = original;
 	}
@@ -450,8 +547,8 @@ test("the graph client stops reading a response past 16 MB instead of holding al
 test("a graph response under the cap is read whole", async () => {
 	const original = globalThis.fetch;
 
-	globalThis.fetch = (async () =>
-		new Response(JSON.stringify({ success: true, data: [{ x: 1 }, { x: 2 }] }), { status: 200 })) as typeof fetch;
+	globalThis.fetch = async () =>
+		new Response(JSON.stringify({ success: true, data: [{ x: 1 }, { x: 2 }] }), { status: 200 });
 
 	try {
 		const graph = new GraphResource({ token: "t", maxRetries: 0 });
