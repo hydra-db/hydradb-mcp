@@ -119,14 +119,17 @@ test("another Windows script does not match", windowsOnly, () => {
 	);
 });
 
+// The folder name has a space, as in `C:\Program Files`, so the URL side is
+// percent-encoded. The Windows CI job runs this on a real Windows disk.
 test("on the real file system, the file and a link to it both match", () => {
-	const dir = realpathSync(mkdtempSync(join(tmpdir(), "hydradb-entry-")));
+	const dir = realpathSync(mkdtempSync(join(tmpdir(), "hydradb entry-")));
 
 	try {
 		const file = join(dir, "http.js");
 		writeFileSync(file, "");
 		const url = pathToFileURL(file).href;
 
+		assert.match(url, /%20/);
 		assert.equal(isEntryPoint(url, file), true);
 		assert.equal(isEntryPoint(url, join(dir, "other.js")), false);
 

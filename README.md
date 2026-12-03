@@ -815,13 +815,16 @@ your clients use to reach your server. `hydradb-mcp http` is the same command
 after `npm install -g @hydradb/mcp@latest`.
 
 **Windows (PowerShell):** set the variables first, then start the server. They
-stay set for the rest of the PowerShell session.
+stay set for the rest of the PowerShell session, so the multi-tenant example
+removes the key first. If it stays set, every request with no `Authorization`
+header runs under that key.
 
 ```powershell
 # Single-tenant
 $env:HYDRADB_API_KEY = "your-key"; $env:HYDRADB_DATABASE = "your-database"
 npx -y @hydradb/mcp http
 # Multi-tenant
+Remove-Item Env:HYDRADB_API_KEY, Env:HYDRADB_DATABASE, Env:HYDRA_DB_API_KEY, Env:HYDRA_DB_TENANT_ID -ErrorAction SilentlyContinue
 $env:BIND_ADDRESS = "0.0.0.0"; $env:ALLOWED_HOSTS = "mcp.example.com"
 npx -y @hydradb/mcp http
 ```
