@@ -28,7 +28,10 @@ export interface Session {
 
 /** The parts of an answer two transports must agree on. */
 export function comparable(answer: ToolAnswer): string {
-	return JSON.stringify({ isError: answer.isError, text: answer.text, structured: answer.structured ?? null });
+	const structured = typeof answer.structured?.request_id === "string" && answer.structured.request_id !== ""
+		? { ...answer.structured, request_id: "<request-id>" }
+		: answer.structured ?? null;
+	return JSON.stringify({ isError: answer.isError, text: answer.text, structured });
 }
 
 const CALL_TIMEOUT_MS = 120_000;

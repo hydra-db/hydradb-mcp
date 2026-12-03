@@ -471,9 +471,12 @@ const ACL_SCENARIOS: Scenario[] = [
 					for (const reader of READERS.filter((each) => each.name === "alice" || each.name === "bob")) {
 						const args = { kind: "knowledge", ids: ACL_IDS, ...scopedAs(reader) };
 						const viaHttp = await http.call("hydradb_list", args);
+						const viaStdio = await call("hydradb_list", args);
 
 						assert.deepEqual(idsOf(ok(viaHttp, `hydradb_list over HTTP as ${reader.name}`)).sort(), sortedIds(reader.sees));
-						assert.equal(comparable(viaHttp), comparable(await call("hydradb_list", args)), `hydradb_list as ${reader.name} answered differently over HTTP`);
+						assert.match(String(viaHttp.structured?.request_id ?? ""), /^[0-9a-f-]{36}$/, "HTTP preserves the backend request ID");
+						assert.match(String(viaStdio.structured?.request_id ?? ""), /^[0-9a-f-]{36}$/, "stdio preserves the backend request ID");
+						assert.equal(comparable(viaHttp), comparable(viaStdio), `hydradb_list as ${reader.name} answered differently over HTTP`);
 					}
 				} finally {
 					await http.close();
@@ -1444,6 +1447,8 @@ const SCENARIOS: Scenario[] = [
 						const viaHttp = await http.call(tool, args);
 
 						ok(viaStdio, `${tool} over stdio`);
+						assert.match(String(viaHttp.structured?.request_id ?? ""), /^[0-9a-f-]{36}$/, "HTTP preserves the backend request ID");
+						assert.match(String(viaStdio.structured?.request_id ?? ""), /^[0-9a-f-]{36}$/, "stdio preserves the backend request ID");
 						assert.equal(comparable(viaHttp), comparable(viaStdio), `${tool} answered differently over HTTP`);
 					}
 
