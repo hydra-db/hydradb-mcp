@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-03
+
+### Added
+
+- Tool-call analytics for [PostHog MCP Analytics](https://posthog.com/docs/mcp-analytics).
+  The server sends one `$mcp_tool_call` event per finished tool call: the tool
+  name, the duration, whether it failed and a bounded error class (such as
+  `api_5xx` or `timeout`), the server version, the transport, and the client's
+  name and version. The hosted (HTTP) server also sends the client's
+  `User-Agent` and a one-way hash of the API key. It never sends argument values,
+  query text, content, results, error messages, API keys or database names.
+  See [Telemetry](README.md#telemetry).
+- The stdio server sends nothing unless you set both `HYDRADB_TELEMETRY=1` and
+  `POSTHOG_PROJECT_TOKEN`. The HTTP server sends when `POSTHOG_PROJECT_TOKEN`
+  is set. `HYDRADB_TELEMETRY=0` or `DO_NOT_TRACK=1` turns it off on both.
+  `POSTHOG_HOST` sets the PostHog host (default `https://us.i.posthog.com`).
+- Sending never slows or fails a tool call. Events wait in a bounded queue
+  (1,000 events) and go out in the background. Each send times out after 3
+  seconds. On exit the server sends what is left for at most a few seconds.
+  A failed send is dropped and logged at DEBUG on stderr. No new dependency.
+
 ## [1.10.0] - 2026-12-02
 
 ### Added
