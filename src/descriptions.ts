@@ -127,9 +127,9 @@ const PARAM = {
 	ingest_kind:
 		"What to write: 'memory' for a personal fact, preference or conversation " +
 		"(default), or 'knowledge' to store a document as a searchable source. A `file` " +
-		"is always knowledge. Memory-only options (turns, infer, is_markdown, user_name, " +
-		"and source_id except with `file`) do not apply to knowledge and are rejected " +
-		"rather than ignored.",
+		"is always knowledge. The memory-only options `turns`, `is_markdown`, `user_name`, " +
+		"`observation_date` and `custom_instructions` are rejected with knowledge rather " +
+		"than ignored. `source_id`, `title` and `metadata` work with both kinds.",
 	title:
 		"A short, specific label — always set it. This is the ONLY label shown next to " +
 		"this entry in later hydradb_query results, so 'Deployment rollback policy' is " +
@@ -202,8 +202,10 @@ const PARAM = {
 		"store text verbatim with no interpretation (a config snippet, an exact error " +
 		"string, a code block).",
 	is_markdown:
-		"Set true when `text` contains markdown (headings, lists, code fences) so Hydra DB " +
-		"chunks on structure instead of splitting mid-section. Default false.",
+		"Memory only: set true when a memory's `text` contains markdown (headings, lists, " +
+		"code fences) so Hydra DB chunks on structure instead of splitting mid-section. " +
+		"Default false. It is rejected with kind \"knowledge\": send a markdown document " +
+		"as knowledge `text` without it.",
 	turns: "Array of conversation turns, each with a 'user' and 'assistant' field",
 	user_name:
 		"What to call the user in the stored conversation (default: 'User'). Set it when " +
@@ -263,7 +265,10 @@ const PARAM = {
 		"The item whose graph relations to read — the value shown as [id: …] in hydradb_query " +
 		"or in [brackets] in hydradb_list output. Omit it to read the relations of the whole collection.",
 	relations_kind:
-		"Which graph to read: 'knowledge' (default) or 'memory'. The two graphs are separate.",
+		"Which graph to read: 'knowledge' or 'memory'. The two graphs are separate. Leave it " +
+		"unset for an id from hydradb_query or hydradb_list: the tool reads the knowledge graph, " +
+		"and when that has nothing for the id it reads the memory graph and says so. Without " +
+		"an id, unset reads the knowledge graph only.",
 	relations_limit:
 		"How many relations to return (1-200, default 50). The result says when more exist " +
 		"and which `cursor` reads the next page.",
@@ -292,7 +297,9 @@ const PARAM = {
 		"The id of the item to start from — the value shown as [id: …] in hydradb_query results " +
 		"or in [brackets] in hydradb_list output.",
 	subgraph_kind:
-		"Which family the id belongs to: 'knowledge' (default) or 'memory'. The two graphs are separate.",
+		"Which family the id belongs to: 'knowledge' or 'memory'. The two graphs are separate. " +
+		"Leave it unset for an id from hydradb_query or hydradb_list: the tool looks in knowledge, " +
+		"and when the id is not there it looks in memory and says which one it found.",
 	subgraph_depth:
 		"How many hops to traverse from the item (default 5, max 10). 1 is its direct " +
 		"links only; larger values reach further along threads and hierarchies.",
@@ -323,10 +330,10 @@ const PARAM = {
 		"database refuses any other name.",
 	collection:
 		"Collection (sub-tenant) to target. Defaults to the collection chosen for " +
-		"this connection, if any. When the connection has NO default collection, " +
-		"the workspace's own is used unless you name one — call " +
-		"hydradb_list_collections to see the options and pass `collection` " +
-		"(or `collections` on hydradb_query to search several at once) to be explicit.",
+		"this connection, if any. When the connection has NO default collection, a " +
+		"write that names none goes to the workspace's own collection, so always name " +
+		"one on writes; a search that names none covers every collection (up to 10). " +
+		"hydradb_list_collections lists the options.",
 } as const;
 
 /** Parameter blurbs for the BYOG graph tools. */
@@ -355,9 +362,10 @@ const GRAPH_PARAM = {
 		"collection. Each collection is an independent graph; a query sees exactly one " +
 		"and never another's data.",
 	max_rows:
-		"Maximum rows to render in the response (default: 100). Caps what reaches the " +
-		"conversation, not what the query computes — to actually limit the work, put " +
-		"`LIMIT` in the Cypher.",
+		"Maximum rows to show in the response (default: 100), in the text and in the " +
+		"structured rows. Caps what reaches the conversation, not what the query computes " +
+		"or the server sends: HydraDB returns every row, so to limit the work put `LIMIT` " +
+		"in the Cypher.",
 	action:
 		'Which operation to perform: "create_database", "drop_collection", or ' +
 		'"drop_database". The two drops are irreversible.',
@@ -477,7 +485,9 @@ WRITES:
   - Updates on matched items: \`MATCH (n:Person {id: 1}) SET n.age = 31\`, \`REMOVE n.age\`, \`SET n:Engineer\`, or on an edge \`MATCH (:Person {id: 1})-[r:KNOWS]->(:Person {id: 2}) SET r.since = 2021\`.
   - Deletes: \`MATCH (n:Person {id: 3}) DETACH DELETE n\`, many nodes with \`UNWIND $rows AS row MATCH (n {id: row.id}) DETACH DELETE n\`, one edge with \`MATCH (:Person {id: 1})-[r:KNOWS]->(:Person {id: 2}) DELETE r\`, many with \`UNWIND $edges AS e MATCH (a {id: e.src})-[r:KNOWS]->(b {id: e.dst}) DELETE r\`. Always DETACH DELETE a node.
   Never write an edge together with its nodes, as in \`CREATE (:Person {id: 1})-[:KNOWS]->(:Person {id: 2})\`, \`MERGE (a:Person {id: 1})-[:KNOWS]->(b:Person {id: 2})\` or \`UNWIND $edges AS e CREATE (a {id: e.src})-[:KNOWS]->(b {id: e.dst})\`: one engine links the existing nodes, the other creates new nodes with the same \`id\`.
-  Fail with a 400 on the newer engine: a node without an INTEGER \`id\`, a label in a batch MERGE pattern, \`MERGE\` of a lone node, \`CREATE ... RETURN ...\`, several patterns in one CREATE, a MATCH then CREATE or MERGE outside an UNWIND, \`SET n = $map\`, \`SET n += ...\`, \`FOREACH\`, writes inside \`CALL { ... }\`, and UNWIND of plain values in a write (send row maps). Do not send index or constraint statements: HydraDB does not need them.
+  Fail with a 400 on the newer engine: a node without an INTEGER \`id\`, a label in a batch MERGE pattern, \`MERGE\` of a lone node, \`CREATE ... RETURN ...\`, several patterns in one CREATE, a MATCH then CREATE or MERGE outside an UNWIND, \`SET n = $map\`, \`SET n += ...\`, \`FOREACH\`, writes inside \`CALL { ... }\`, and UNWIND of plain values in a write (send row maps). Constraints and FULLTEXT or VECTOR indexes are refused on the newer engine.
+  INDEX THE KEY BEFORE A BULK LOAD: send \`CREATE INDEX FOR (n:Person) ON (n.id)\` once per label, before or after its first nodes. Both engines accept it (the newer one indexes every property itself and treats it as a no-op); a second run answers "already indexed", which is harmless. On the older engine, which most collections use today, every \`MATCH (a:Person {id: e.src})\` row without this index scans the whole collection: an edge batch then takes longer as the collection grows, and near 30,000 nodes a 2000-edge batch hits the 30 s write limit and writes nothing. With the index the same batch takes well under a second.
+  The node shape has no label in its MERGE, so the older engine cannot use the index there: each node batch still scans the collection. Keep node batches near 500 rows. For a large load where every node has exactly one label, \`UNWIND $rows AS row MERGE (n:Person {id: row.id}) SET n.name = row.name\` uses the index on the older engine; the newer engine refuses it with a 400 and writes nothing, and then the shape above is the one to use.
 
 READS that work on both: MATCH with labels and properties, typed traversal in either direction, variable-length paths (\`-[:KNOWS*1..3]->\`), several types (\`-[:KNOWS|MENTORS]->\`), WHERE (also \`IN\`, \`STARTS WITH\`, \`CONTAINS\`, \`IS NOT NULL\`), OPTIONAL MATCH, WITH, DISTINCT, ORDER BY/SKIP/LIMIT, UNION, count/sum/avg/min/max/collect, CASE, coalesce, \`type()\`, \`labels()\`, \`keys()\`, \`properties()\`, toUpper, toLower, parameters, map and list literals, \`CALL { WITH p ... }\` subqueries, and UNWIND of plain values (\`UNWIND $ids AS i MATCH (p:Person {id: i}) RETURN p.name AS name\` with \`{"ids": [1, 2]}\`).
   Has a relationship: \`MATCH (p:Person)-[:KNOWS]->() RETURN DISTINCT p.name AS name\`. Has none: \`MATCH (p:Person) OPTIONAL MATCH (p)-[r:KNOWS]->() WITH p, count(r) AS k WHERE k = 0 RETURN p.name AS name\`.
@@ -496,6 +506,7 @@ Reads are what a graph is for — multi-hop traversal, variable-length paths, ne
   MATCH (p:Person {name:$n})-[:KNOWS]->(nbr) RETURN nbr.name AS neighbor, count(*) AS c
 
 Writes go through this same tool, in the shapes listed below:
+  CREATE INDEX FOR (n:Person) ON (n.id)   (once per label, before a bulk load)
   UNWIND $rows AS row MERGE (n {id: row.id}) SET n:Person, n.name = row.name
   UNWIND $edges AS e MATCH (a:Person {id: e.src}) MATCH (b:Person {id: e.dst}) MERGE (a)-[:KNOWS {id: e.id}]->(b)
 
@@ -505,7 +516,7 @@ Always pass user data through \`params\` rather than building it into the query 
 
 ALIAS EVERYTHING you intend to read — \`RETURN n.name AS name\`. Unaliased expressions are keyed by their raw expression text.
 
-Large results are silently truncated server-side, so paginate anything that could be big: \`ORDER BY ... SKIP $offset LIMIT $limit\`. Without ORDER BY, the rows you lose are arbitrary.
+HydraDB does NOT cap results: the server computes and sends every row the query returns (a million-row RETURN is about 12 MB and takes seconds). This tool shows at most \`max_rows\` rows (default 100) and about 20,000 characters, says how many it left out, and refuses to read a response larger than 16 MB. To bound the work itself, put LIMIT in the Cypher, and page with \`ORDER BY ... SKIP $offset LIMIT $limit\`; without ORDER BY, pages can overlap or skip rows.
 
 Collections auto-create on first write, so there is no create-collection call. A write with no RETURN succeeds with zero rows — that is success, not failure. Requests are capped at 256 KiB, so batch bulk loads (~500 rows per call is a good start).
 
@@ -558,7 +569,7 @@ export const TOOL_DESCRIPTIONS = {
 		title: "Create a Hydra DB Database",
 		description: `Create a database. Creation is asynchronous: after this accepts the request, poll ${TOOL_NAMES.DATABASE_READINESS} until ready_for_ingestion is true. An OAuth connection confined to named databases may create only a name already approved for that connection.`,
 		params: {
-			database: "New database name. Required. On a confined OAuth connection, this name must already be in hydradb_databases.",
+			database: "New database name. Required. Use only lowercase letters, digits, '-' and '_', at most 255 characters. On a confined OAuth connection, this name must already be in hydradb_databases.",
 			embeddings_dimension: "Embedding vector dimension. Omit it to use Hydra DB's default. Set it only when the embedding model requires a specific dimension.",
 			database_metadata_schema: "Metadata fields to create with the database. Field names and types cannot later be removed, renamed, or changed.",
 		},
@@ -593,7 +604,7 @@ export const TOOL_DESCRIPTIONS = {
 
 	[TOOL_NAMES.DATABASE_STATS]: {
 		title: "Get Database Statistics",
-		description: "Get database-wide knowledge and memory row counts. Use it when the user asks how much data a database contains; unlike collection discovery, this tool fails if stats are unavailable.",
+		description: `Get database-wide row counts for knowledge and memory. A row is one stored CHUNK, not one document or memory: one long document is many rows. Use it for the size of a database. To count documents or memories, use the \`total\` of ${TOOL_NAMES.LIST}. Unlike collection discovery, this tool fails if stats are unavailable.`,
 		params: { database: DATABASE_PARAM },
 	},
 
@@ -850,7 +861,10 @@ Confirm with the user before deleting a collection they did not name. Take the c
 		description:
 			"Check whether ingested sources have finished indexing. Ingestion is " +
 			"asynchronous: hydradb_ingest returns as soon as the source is queued, and " +
-			"the content is not searchable until indexing reaches a terminal state. " +
+			"the content is not searchable until the vector index is written. " +
+			"`queued` and `processing` are not searchable yet. `graph_creation` IS " +
+			"searchable: hydradb_query finds the item, and only its graph relations are " +
+			"still being built. `completed` and `errored` are final. " +
 			"Use this after ingesting when you need to confirm the write landed — " +
 			"an empty hydradb_query result shortly after an ingest usually means " +
 			"'still indexing', not 'the save failed'.",
@@ -1177,7 +1191,7 @@ THE TOOLS
 - ${TOOL_NAMES.DATABASE_READINESS} — check whether database provisioning finished and ingestion can start.
 - ${TOOL_NAMES.DATABASE_SCHEMA_INSPECT} — read the metadata keys and types a database accepts.
 - ${TOOL_NAMES.DATABASE_SCHEMA_UPDATE} — add fields to a database's metadata schema. Fields cannot be removed or retyped.
-- ${TOOL_NAMES.DATABASE_STATS} — read database-wide knowledge and memory row counts.
+- ${TOOL_NAMES.DATABASE_STATS} — read database-wide knowledge and memory row (chunk) counts.
 - ${TOOL_NAMES.LIST_COLLECTIONS} — the collections inside a database, with this connection's default marked. Call it before choosing a collection when the connection has no default.
 - ${TOOL_NAMES.FEEDBACK} — report whether a query's results were actually useful, using the request_id that query printed. Say what the right answer was (\`ground_truth_answer\`) or which sources held it (\`ground_truth_source_ids\`) when you know — that is machine-checkable and worth far more than prose. It records a signal; it never changes the query's result or the stored data.
 - ${TOOL_NAMES.DELETE_COLLECTION} — irreversible removal of one collection and everything in it. Confirm first. Take the name from ${TOOL_NAMES.LIST_COLLECTIONS}.

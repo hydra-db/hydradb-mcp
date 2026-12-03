@@ -72,6 +72,16 @@ export interface RawRequestOptions {
 	 * and `unsafe` for everything else; see ./retry for what each allows.
 	 */
 	safety?: RetrySafety;
+	/**
+	 * Stop reading the response body past this many bytes, and fail instead.
+	 * HydraDB does not cap a BYOG result (OSS-133): a million-row RETURN is
+	 * about 12 MB, and nothing stops a bigger one. Without a cap the whole body
+	 * is held in this process's memory, which on the hosted server is shared by
+	 * every connection.
+	 */
+	maxResponseBytes?: number;
+	/** What to do instead, appended to the too-large error. */
+	tooLargeAdvice?: string;
 }
 
 export function newRawTransport(config: {
@@ -108,7 +118,7 @@ export function sendRaw<T>(
 		budget: { deadlineMs: t.timeoutMs, maxRetries: t.maxRetries },
 		signal: opts?.signal,
 		known: [t.token],
-		attempt: (signal) => attemptRaw<T>(t, path, method, body, signal),
+		attempt: (signal) => attemptRaw<T>(t, path, method, body, signal, opts),
 	});
 }
 
@@ -118,6 +128,7 @@ async function attemptRaw<T>(
 	method: "GET" | "POST" | "DELETE",
 	body: unknown,
 	signal: AbortSignal,
+	opts?: RawRequestOptions,
 ): Promise<T> {
 	const doFetch = t.fetchFn ?? fetch;
 	const multipart = body instanceof FormData;
@@ -138,7 +149,7 @@ async function attemptRaw<T>(
 
 		const response = await doFetch(`${t.baseUrl}${path}`, init);
 
-		const text = await response.text();
+		const text = await readBody(response, path, opts);
 		let parsed: unknown;
 		try {
 			parsed = text === "" ? null : JSON.parse(text);
@@ -161,4 +172,47 @@ async function attemptRaw<T>(
 		// knows which of the two it was.
 		throw translateError(path, err, [t.token]);
 	}
+}
+
+/**
+ * The response body as text, read no further than `maxResponseBytes`.
+ *
+ * Past the cap the stream is cancelled, so the rest is never downloaded or
+ * held. The error has no status and no cause, so it is not retried: the same
+ * request would return the same body.
+ */
+async function readBody(response: Response, path: string, opts?: RawRequestOptions): Promise<string> {
+	const limit = opts?.maxResponseBytes;
+
+	if (limit == null || response.body == null) return response.text();
+
+	const reader = response.body.getReader();
+	const parts: Uint8Array[] = [];
+	let total = 0;
+
+	for (;;) {
+		const { done, value } = await reader.read();
+
+		if (done) break;
+
+		total += value.byteLength;
+
+		if (total > limit) {
+			await reader.cancel().catch(() => {});
+
+			throw new HydraWrapperError(
+				`Hydra DB ${path} → ${response.status}: the response is larger than ${formatBytes(limit)}, ` +
+					`so it was not read.${opts?.tooLargeAdvice ? ` ${opts.tooLargeAdvice}` : ""}`,
+				path,
+			);
+		}
+
+		parts.push(value);
+	}
+
+	return Buffer.concat(parts).toString("utf8");
+}
+
+function formatBytes(bytes: number): string {
+	return bytes % (1024 * 1024) === 0 ? `${bytes / (1024 * 1024)} MB` : `${bytes} bytes`;
 }

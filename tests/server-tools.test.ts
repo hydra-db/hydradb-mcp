@@ -2495,9 +2495,11 @@ test("hydradb_status reports per-source indexing state", async () => {
 	assert.match(out, /s1: completed/);
 	assert.match(out, /s2: graph_creation/);
 	assert.match(out, /s3: errored .* extraction timed out \[TIMEOUT\]/);
-	// graph_creation is a real live value that is not final, so it counts as
-	// still in progress; errored is final, so it does not (ENG-3906).
-	assert.match(out, /1 still indexing/);
+	// graph_creation is not final, but it is past the vector index, so it is
+	// searchable and must not be called "not yet searchable" (OSS-124);
+	// errored is final, so it is not pending at all (ENG-3906).
+	assert.match(out, /1 in graph_creation — already searchable/);
+	assert.doesNotMatch(out, /not yet searchable/);
 
 	await client2.close();
 });
