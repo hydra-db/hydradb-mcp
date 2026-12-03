@@ -11,7 +11,7 @@ concurrency:
 
 env:
   AWS_REGION: us-east-1
-  INFRA_REPO: usecortex/hydradb-argocd       # same value hydradb-application uses
+  INFRA_REPO: hydra-db/hydradb-argocd
   IMAGE_TAG: ${{ github.sha }}
   ECR_REPOSITORY: prod/mcp
   ARGOCD_SERVER: https://argocd.hydradb.com
@@ -164,18 +164,52 @@ jobs:
       needs.build-and-push.result == 'success' &&
       needs.merge-manifest.result == 'success'
     runs-on: ubuntu-latest
+    # ENG-5516: the credential that writes hydradb-argocd main lives in the
+    # gitops-deploy environment, which only main and staging may use, so a run
+    # from any other branch never receives it. Until an admin adds the
+    # environment's secrets, repo-level secrets still apply here.
+    environment: gitops-deploy
+    env:
+      # Mint a short-lived hydradb-ci-deployer token when its key is set;
+      # otherwise fall back to INFRA_REPO_TOKEN (personal token, ENG-5525
+      # revokes it once every repo has deployed on the App).
+      USE_CI_APP: ${{ secrets.CI_DEPLOYER_APP_ID != '' && secrets.CI_DEPLOYER_PRIVATE_KEY != '' }}
     steps:
+      - id: app-token
+        if: env.USE_CI_APP == 'true'
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ secrets.CI_DEPLOYER_APP_ID }}
+          private-key: ${{ secrets.CI_DEPLOYER_PRIVATE_KEY }}
+          owner: hydra-db
+          repositories: hydradb-argocd
+          permission-contents: write
+
+      - name: Note the personal-token fallback
+        if: env.USE_CI_APP != 'true'
+        run: echo "::warning::CI_DEPLOYER_APP_ID or CI_DEPLOYER_PRIVATE_KEY is not set; pushing to hydradb-argocd with INFRA_REPO_TOKEN (ENG-5516)"
+
       - uses: actions/checkout@v6
         with:
           repository: ${{ env.INFRA_REPO }}
-          token: ${{ secrets.INFRA_REPO_TOKEN }}
+          token: ${{ steps.app-token.outputs.token || secrets.INFRA_REPO_TOKEN }}
           ref: main
 
       - name: Bump image tag and push
+        env:
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           set -euo pipefail
           yq -i '.image.tag = strenv(IMAGE_TAG)' "$VALUES_FILE"
-          git config user.name "GitHub Actions Bot"; git config user.email "actions@github.com"
+          if [ -n "${APP_SLUG}" ]; then
+            # Author the commit as the App's bot user, so the author matches the pusher.
+            bot_id=$(gh api "users/${APP_SLUG}%5Bbot%5D" --jq .id)
+            git config user.name "${APP_SLUG}[bot]"
+            git config user.email "${bot_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+          else
+            git config user.name "GitHub Actions Bot"; git config user.email "actions@github.com"
+          fi
           git diff --quiet || { git add "$VALUES_FILE"; git commit -m "deploy(hydradb-mcp): prod image ${IMAGE_TAG}"; git push origin main; }
 
       - name: Sync ArgoCD
