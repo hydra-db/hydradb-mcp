@@ -258,9 +258,8 @@ author at ingest, not matched by the query) `R1`, `R2`, and related facts
 (graph paths) `P1`, `P2`; cite them as `[1]`, `[R1]`, `[P1]`. Each entry shows
 its `**Id:**`, which is its source id. The same answer is returned as
 structured content when `structured: true`, with its own size budget (`chunks[]` with `context_id`, `score`, the
-full `content`, `enrichment` (the enrichment text, a string, in full),
-`enrichment_kind` (the declared `context_category`, present even when there is
-no enrichment text) and `temporal[]` when the server sent it; `graph[]` with
+full `content`, `enrichment` (the enrichment text, a string, in full) and
+`temporal[]` when the server sent it; `graph[]` with
 `origin` (`query_path` or `chunk_relation`), `triplets[]` and `path_summary`;
 `forceful_relations[]`, whose `chunk` has the same shape; distinct
 `sources[]`). A split database keeps the rendering it always had.
@@ -292,14 +291,13 @@ items and sends one API request. Batch text has an 8 MiB total UTF-8 limit.
 | `attributes` | object | No | Preferred name for `metadata`; pass one or the other |
 | `happened_at` | string | No | Preferred name for `observation_date`; pass one or the other |
 | `custom_attributes` | object | No | Free-form key/value data stored beside the entry, not filterable |
-| `context_category` | string | No | Your label for the entry: `user_preference`, `business_knowledge`, `decision_trace`, or `auto` (default, no label). Unified databases only |
 | `forceful_relations` | array | No | Source ids this entry is explicitly related to; a later query can pull them in under FORCEFUL RELATIONS. Unified databases only |
 | `acl` | array or null | No | Unified context ACL (`[]` private, `null` unrestricted). Split app records support per-item ACLs; legacy memories, bare knowledge and files reject explicit ACLs |
 | `relations` | object | No | Knowledge only. Links to other sources, as `{ids: [source_id], properties?: {...}}` |
 | `evidence_kind` | string | No | Knowledge only. Where the content comes from: `assertion`, `record`, `said`, `done`, `third_party`, or `inferred` |
 | `evidence_subject` | string | No | Knowledge only. A stable handle for the entity that the document describes, for example `user:kiran@acme.com` |
 
-The `context_category` and `forceful_relations` arguments are refused by name on a split database
+The `forceful_relations` argument is refused by name on a split database
 rather than dropped.
 
 \* Combining any input modes is an error. Each single item or `items` entry requires
@@ -405,7 +403,7 @@ sources exist.
 | `page_size` | number | No | Items per page (1-100) |
 | `metadata` | object | No | Exact-match filter on each item's `metadata`, as `{key: value}` |
 | `additional_metadata` | object | No | Exact-match filter on each item's `additional_metadata`; merged with `connector_id` |
-| `include_fields` | array | No | Return only these fields per row (plus id): `title`, `type`, `description`, `note`, `timestamp`, `relations`, `metadata`, `additional_metadata`, `context_category`. Knowledge and `all` only |
+| `include_fields` | array | No | Return only these fields per row (plus id): `title`, `type`, `description`, `note`, `timestamp`, `relations`, `metadata`, `additional_metadata`. Knowledge and `all` only |
 | `group_threads` | boolean | No | Nest comments and replies under the item they belong to (default false). Knowledge and `all` only |
 
 The response reports how many of the total it showed and how to reach the rest.
