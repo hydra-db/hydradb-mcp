@@ -6323,34 +6323,39 @@ test("hydradb_relations caps limit", async () => {
 // A caller retried one id 19 times on the bare API 404 ("verify the id").
 // The 404 must say where valid ids come from, and keep its status for analytics.
 test("hydradb_inspect 404 says where valid ids come from", async () => {
-	const { hydra } = mockHydra({});
-
-	hydra.context.inspect = () => Promise.reject(new HydraWrapperError(
-		"Hydra DB /context/inspect → 404: NOT_FOUND: Source 'x' not found.",
-		"/context/inspect",
-		{ status: 404 },
-	));
-	const calls: { errorStatus?: number }[] = [];
-	const server = createHydraDBServer(hydra, undefined, { onToolCall: (c) => calls.push(c) });
-	const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-	const client = new Client({ name: "test", version: "0.0.0" });
-
-	await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
-
-	for (const [args, scope] of [
-		[{ id: "x" }, /this database/],
-		[{ id: "x", collection: "c1" }, /collection "c1".*drop `collection`/s],
+	// The 404 names the scope actually searched: an omitted collection falls
+	// back to the configured one, so it must not claim "the whole database".
+	for (const [configured, args, scope] of [
+		[null, { id: "x" }, /database "db_test", workspace default/],
+		["col_test", { id: "x" }, /database "db_test", collection "col_test"/],
+		["col_test", { id: "x", collection: " c1 " }, /database "db_test", collection "c1"/],
 	] as const) {
+		const { hydra } = mockHydra({}, { collection: configured });
+
+		hydra.context.inspect = () => Promise.reject(new HydraWrapperError(
+			"Hydra DB /context/inspect → 404: NOT_FOUND: Source 'x' not found.",
+			"/context/inspect",
+			{ status: 404 },
+		));
+		const calls: { errorStatus?: number }[] = [];
+		const server = createHydraDBServer(hydra, undefined, { onToolCall: (c) => calls.push(c) });
+		const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+		const client = new Client({ name: "test", version: "0.0.0" });
+
+		await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
 		const result = await client.callTool({ name: "hydradb_inspect", arguments: args });
 
 		assert.equal(result.isError, true);
 		const text = toolText(result);
 
+		assert.match(text, /Source 'x' not found/);
 		assert.match(text, scope);
 		assert.match(text, /hydradb_list/);
 		assert.match(text, /hydradb_graph_query are graph nodes/);
-	}
+		assert.doesNotMatch(text, /drop `collection`/);
 
-	await client.close();
-	assert.deepEqual(calls.map((c) => c.errorStatus), [404, 404]);
+		await client.close();
+		assert.deepEqual(calls.map((c) => c.errorStatus), [404]);
+	}
 });

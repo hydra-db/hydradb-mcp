@@ -2638,13 +2638,15 @@ export function createHydraDBServer(
 			// server's message stay, so analytics still counts the call as a 4xx.
 			if (!(error instanceof HydraWrapperError) || error.status !== 404) throw error;
 
-			const where = args.collection == null ? "this database" : `collection "${args.collection}"`;
+			// Report the scope actually searched: an omitted collection falls back
+			// to the configured one, not to the whole database.
+			const scope = singleScope(args);
 
 			throw new HydraWrapperError(
-				`${error.message}\n\nNo source with id "${args.source_id}" in ${where}. Repeating this id will fail again. ` +
-				`Use an [id: …] from ${TOOL_NAMES.LIST}, ${TOOL_NAMES.QUERY}, or ${TOOL_NAMES.SUBGRAPH} in the same scope, ` +
-				`with its inspect_args unchanged. Rows from ${TOOL_NAMES.GRAPH_QUERY} are graph nodes, not sources.` +
-				(args.collection == null ? "" : " If the source is in another collection, drop `collection` or pass that one."),
+				`${error.message}\n\nNo source with id "${args.source_id}". ${scopeText(scope)} Repeating this id in this scope will fail again. ` +
+				`Take an id from ${TOOL_NAMES.LIST}, ${TOOL_NAMES.QUERY}, or ${TOOL_NAMES.SUBGRAPH} results and inspect it in the scope those results show ` +
+				`(copy a result's inspect_args when it has them). Rows from ${TOOL_NAMES.GRAPH_QUERY} are graph nodes, not sources. ` +
+				"If the source is in another collection, pass that collection.",
 				error.path,
 				{ status: 404, body: error.body, cause: error, headers: error.headers },
 			);
