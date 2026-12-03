@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.11.1] - 2026-12-03
+
+### Fixed
+
+- The HTTP server starts on Windows. `node dist\http.js` and
+  `npm run start:http` exited at once with no output and no listener, because
+  the run-as-script check compared a file URL with a Windows path as strings.
+  The check now compares file paths. A `windows-latest` CI job starts
+  `node dist\http.js` and `node dist/cli.js http` and calls `GET /health`.
+  The same fix starts the server when `dist/http.js` is run through a
+  symbolic link.
+- A tool error from a 400 or 403 answer keeps the API request id, for
+  example `(request_id: req_…)`. The SDK renames `meta.request_id` to
+  `meta.requestId` on these answers, and the error text read only the first
+  name. Support needs this id to find the request.
+
+### Changed
+
+- README: Claude Code setup with an API key, config file paths for macOS and
+  Windows, PowerShell commands for the HTTP server, where each client writes
+  its MCP log, Windows and macOS `npx` notes, and what the two Docker startup
+  warnings mean. `is_markdown` is marked memory only, and the `.md` added to a
+  knowledge title is documented.
+- `package.json` has `repository`, `homepage` and `bugs`, so the npm page
+  links to GitHub.
+
 ## [1.10.0] - 2026-12-02
 
 ### Added
