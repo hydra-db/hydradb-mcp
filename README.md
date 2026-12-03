@@ -958,6 +958,11 @@ arguments to the tools (no `context` or "intent" field) and does not change
 tool results. PostHog's "intent" and "missing capabilities" views stay empty,
 because they need text from the agent.
 
+**IP address.** PostHog stores the IP address of the machine that sends the
+events, from the network connection. The server cannot stop this. On stdio,
+that is your machine and the events go to your own PostHog project. To drop
+it, turn on "Discard client IP data" in that project's settings.
+
 **How it sends.** Events wait in a queue of at most 1,000 and go out in
 batches every 10 seconds, or at 20 events. Each request times out after 3
 seconds and is not retried. A failed send is dropped and logged at `DEBUG` on
