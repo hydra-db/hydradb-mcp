@@ -69,9 +69,10 @@ const INGEST_TOOLS: readonly string[] = [TOOL_NAMES.INGEST, TOOL_NAMES.STORE, TO
 // passes it to a plain ingest too. Say where access can really be set.
 const INGEST_ACL_HINT =
 	"`acl` is not an argument of a text, turns, items or file ingest, so it cannot restrict access there. " +
-	"To restrict who can read an item, send it as an `app_knowledge` item with its own `acl` (split databases only), " +
-	`or ingest it and then call ${TOOL_NAMES.UPDATE} with its \`id\` and \`acl\`. ` +
-	"Until that update completes, the item has no access list.";
+	"To save an item that only some principals can read, send it as an `app_knowledge` item with its own `acl` " +
+	"(split databases only): it is restricted from the first write. " +
+	`Calling ${TOOL_NAMES.UPDATE} with \`id\` and \`acl\` after a plain ingest also restricts it, ` +
+	"but every principal can read it until that update completes, so do not use that path for private content.";
 
 /**
  * Zod error map that turns an unknown-key issue into a message the model can act on.

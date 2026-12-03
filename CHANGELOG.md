@@ -14,7 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `additionalProperties: false`. For example, `acl` on a text ingest was dropped,
   so a note the caller meant to keep private was readable by every principal.
   The error names the unknown key and lists the accepted ones. For `acl` on an
-  ingest, it says to use `app_knowledge` items or `hydradb_update` with `acl`.
+  ingest, it points to `app_knowledge` items, and warns that `hydradb_update`
+  with `acl` after an ingest leaves the item readable until the update completes.
 - The `hydradb_feedback` description named `ground_truth.answer` and
   `ground_truth.source_ids`. The real arguments are `ground_truth_answer` and
   `ground_truth_source_ids`.
