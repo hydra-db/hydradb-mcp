@@ -6319,3 +6319,38 @@ test("hydradb_relations caps limit", async () => {
 	assert.equal(isError, true);
 	assert.equal(calls.length, 0);
 });
+
+// A caller retried one id 19 times on the bare API 404 ("verify the id").
+// The 404 must say where valid ids come from, and keep its status for analytics.
+test("hydradb_inspect 404 says where valid ids come from", async () => {
+	const { hydra } = mockHydra({});
+
+	hydra.context.inspect = () => Promise.reject(new HydraWrapperError(
+		"Hydra DB /context/inspect → 404: NOT_FOUND: Source 'x' not found.",
+		"/context/inspect",
+		{ status: 404 },
+	));
+	const calls: { errorStatus?: number }[] = [];
+	const server = createHydraDBServer(hydra, undefined, { onToolCall: (c) => calls.push(c) });
+	const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+	const client = new Client({ name: "test", version: "0.0.0" });
+
+	await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+	for (const [args, scope] of [
+		[{ id: "x" }, /this database/],
+		[{ id: "x", collection: "c1" }, /collection "c1".*drop `collection`/s],
+	] as const) {
+		const result = await client.callTool({ name: "hydradb_inspect", arguments: args });
+
+		assert.equal(result.isError, true);
+		const text = toolText(result);
+
+		assert.match(text, scope);
+		assert.match(text, /hydradb_list/);
+		assert.match(text, /hydradb_graph_query are graph nodes/);
+	}
+
+	await client.close();
+	assert.deepEqual(calls.map((c) => c.errorStatus), [404, 404]);
+});
