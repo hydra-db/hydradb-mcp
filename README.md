@@ -606,7 +606,9 @@ Put the name `hydradb` before the `-e` options. The command adds the server
 for the current project, on this machine only. Add `--scope user` after
 `hydradb` to use it in every project. Do not use `--scope project`: it writes
 your key to `.mcp.json`, a file that is shared through the repository. Run
-`claude mcp list` to check that it connects.
+`claude mcp list` to check that it connects. The key is in your shell history,
+and in the process list while the command runs. On a shared machine, add the
+server to the config file in a text editor instead.
 
 ### Claude Desktop
 
@@ -1017,8 +1019,8 @@ RUN_LIVE_TESTS=true HYDRADB_API_KEY=your-key HYDRADB_DATABASE=your-database npm 
   - Claude Code: run `claude mcp list`, or start `claude --debug`.
   - Cursor: View > Output, then select "MCP Logs".
   - VS Code: run the command "MCP: List Servers", select `hydradb`, then "Show Output".
-- **Windows: the client cannot start `npx`** (`spawn npx ENOENT`): on Windows `npx` is a `.cmd` file, which some clients cannot start directly. Use `"command": "cmd"` and `"args": ["/c", "npx", "-y", "@hydradb/mcp@latest"]`. Node.js installed only inside WSL is not visible to Windows apps; install Node.js for Windows.
-- **macOS: `spawn npx ENOENT` with nvm, fnm or asdf**: an app started from the Dock does not get your shell's `PATH`. Set `"command"` to the full path that `which npx` prints in your terminal.
+- **Windows: the client cannot start `npx`** (`spawn npx ENOENT`): on Windows `npx` is a `.cmd` file, which some clients cannot start directly. Use `"command": "cmd"` and `"args": ["/c", "npx", "-y", "@hydradb/mcp@latest"]`. Do not use a `^` range in this form: `cmd` removes the `^`, so `@^1.1.0` installs exactly 1.1.0. Node.js installed only inside WSL is not visible to Windows apps; install Node.js for Windows.
+- **macOS: `spawn npx ENOENT` with nvm, fnm or asdf**: an app started from the Dock does not get your shell's `PATH`. `npx` also needs `node` on `PATH`, so a full path to `npx` alone is not enough. Run `dirname "$(which node)"` in your terminal, then add that folder to `PATH` in the server's `env`, for example `"PATH": "/Users/you/.nvm/versions/node/v22.12.0/bin:/usr/bin:/bin"`.
 - **API Key Issues**: Ensure `HYDRADB_API_KEY` is set correctly
 - **Connection Errors**: Check your internet connection and API key validity
 - **Tool Not Found**: Make sure the package is installed and the command path is correct
