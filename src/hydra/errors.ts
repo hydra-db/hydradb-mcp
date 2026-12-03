@@ -17,6 +17,7 @@
  */
 
 import { HydraDBError } from "@hydradb/sdk";
+import { z } from "zod";
 
 export class HydraWrapperError extends Error {
 	/** Logical endpoint path the failing call targeted (e.g. `/query`). */
@@ -122,6 +123,18 @@ function stripMarkup(text: string): string {
 }
 
 /**
+ * Where an error envelope keeps its request id.
+ *
+ * The SDK parses some error bodies (400, 403) through its own types, which
+ * rename `request_id` to `requestId`. Both names are read, or the id is lost on
+ * exactly the errors a user reports. A field of another type is ignored.
+ */
+const envelopeMeta = z.object({
+	request_id: z.string().optional().catch(undefined),
+	requestId: z.string().optional().catch(undefined),
+});
+
+/**
  * The v2 envelope, when the body is one.
  *
  * Rendering `error.code` / `error.message` / `meta.request_id` instead of the
@@ -141,15 +154,9 @@ function fromEnvelope(body: unknown): string | undefined {
 	if (typeof message === "string" && message !== "") parts.push(message);
 	if (parts.length === 0) return undefined;
 
-	const meta = record.meta;
-	const requestId =
-		meta != null && typeof meta === "object"
-			? (meta as { request_id?: unknown }).request_id
-			: undefined;
-	const trailer =
-		typeof requestId === "string" && requestId !== ""
-			? ` (request_id: ${requestId})`
-			: "";
+	const meta = envelopeMeta.safeParse(record.meta);
+	const requestId = meta.success ? meta.data.request_id || meta.data.requestId : undefined;
+	const trailer = requestId ? ` (request_id: ${requestId})` : "";
 
 	return `${parts.join(": ")}${trailer}`;
 }
