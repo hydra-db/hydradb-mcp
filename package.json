@@ -3,6 +3,12 @@
   "version": "1.10.0",
   "description": "MCP server for Hydra DB: State-of-the-art agentic memory with recall, ingest, and knowledge graph context",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hydra-db/hydradb-mcp.git"
+  },
+  "homepage": "https://github.com/hydra-db/hydradb-mcp#readme",
+  "bugs": "https://github.com/hydra-db/hydradb-mcp/issues",
   "type": "module",
   "main": "dist/index.js",
   "bin": {
