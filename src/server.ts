@@ -63,6 +63,53 @@ interface ToolInputFields {
 	[name: string]: z.ZodTypeAny;
 }
 
+const INGEST_TOOLS: readonly string[] = [TOOL_NAMES.INGEST, TOOL_NAMES.STORE, TOOL_NAMES.INGEST_CONVERSATION];
+
+// `acl` exists on query, inspect, update and app_knowledge items, so a model
+// passes it to a plain ingest too. Say where access can really be set.
+const INGEST_ACL_HINT =
+	"`acl` is not an argument of a text, turns, items or file ingest, so it cannot restrict access there. " +
+	"To restrict who can read an item, send it as an `app_knowledge` item with its own `acl` (split databases only), " +
+	`or ingest it and then call ${TOOL_NAMES.UPDATE} with its \`id\` and \`acl\`. ` +
+	"Until that update completes, the item has no access list.";
+
+/**
+ * Zod error map that turns an unknown-key issue into a message the model can act on.
+ *
+ * Every tool advertises `additionalProperties: false`, but zod objects STRIP
+ * unknown keys by default. A call with a misspelled or misplaced key then ran
+ * without it and reported success. The worst case was `acl` on a text ingest:
+ * the caller believed the note was private, and every principal could read it.
+ * So the schemas are strict, and this map names the key, lists what the tool
+ * does take, and, for `acl` on an ingest, says how to set access instead.
+ */
+function unknownArgumentsErrorMap(tool: string, label: string, accepted: readonly string[]): z.ZodErrorMap {
+	return (issue, ctx) => {
+		if (issue.code !== z.ZodIssueCode.unrecognized_keys) return { message: ctx.defaultError };
+
+		const parts = [
+			`Unknown argument(s) ${label}: ${issue.keys.join(", ")}. Nothing was done.`,
+			`Accepted arguments: ${accepted.join(", ")}.`,
+		];
+
+		if (issue.keys.includes("acl") && INGEST_TOOLS.includes(tool)) parts.push(INGEST_ACL_HINT);
+
+		return { message: parts.join(" ") };
+	};
+}
+
+/**
+ * The tool's input schema as a strict object, so the runtime matches the
+ * `additionalProperties: false` that tools/list advertises.
+ */
+function strictToolInput(tool: string, schema: ToolInputFields | z.ZodType): z.ZodType {
+	if (schema instanceof z.ZodType && !(schema instanceof z.ZodObject)) return schema;
+
+	const fields: ToolInputFields = schema instanceof z.ZodObject ? schema.shape : schema;
+
+	return z.object(fields, { errorMap: unknownArgumentsErrorMap(tool, `for ${tool}`, Object.keys(fields)) }).strict();
+}
+
 /**
  * A usable title for an entry the caller did not name.
  *
@@ -3962,7 +4009,9 @@ export function createHydraDBServer(
 			{
 				title: desc.title,
 				description: desc.description,
-				inputSchema: inputSchema as never,
+				// SAFETY: registerTool's generic wants a literal schema type to infer handler args from;
+				// the handler here already takes Record<string, unknown>, so nothing is inferred.
+				inputSchema: strictToolInput(name, inputSchema) as never,
 				...(outputSchema ? { outputSchema: outputSchema as never } : {}),
 				...(annotations ? { annotations } : {}),
 			},
@@ -4239,7 +4288,7 @@ export function createHydraDBServer(
 		})),
 	});
 
-	const ingestItemSchema = z.object({
+	const ingestItemFields = {
 		text: z
 			.string()
 			.max(MAX_TEXT_CHARS, {
@@ -4259,7 +4308,12 @@ export function createHydraDBServer(
 		custom_instructions: customInstructionsSchema,
 		graph: graphSchema.optional(),
 		...ingestMetadataSchema,
-	});
+	};
+
+	// Strict for the same reason as the tool inputs: `acl` on an entry was dropped without a word.
+	const ingestItemSchema = z.object(ingestItemFields, {
+		errorMap: unknownArgumentsErrorMap(TOOL_NAMES.INGEST, "in an items entry", Object.keys(ingestItemFields)),
+	}).strict();
 
 	const appKnowledgeKindSchema = z.enum([
 		"email",
