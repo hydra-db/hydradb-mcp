@@ -808,6 +808,33 @@ export class ScopeNotAllowedError extends Error {
 	}
 }
 
+/**
+ * A call that needs a database, on a connection with no default database and no
+ * `database` argument. The hosted server allows that connection (OSS-123), so a
+ * new user can list and create databases first. Written for the agent: it says
+ * which calls work now and what to pass.
+ */
+export class NoDatabaseError extends Error {
+	constructor() {
+		super(
+			"No database selected. This connection has no default database (the X-HydraDB-Database " +
+				"header was not sent), and this call did not pass `database`. Call hydradb_databases to " +
+				"list your databases, or hydradb_database_create to make one, then pass `database` on " +
+				"this call. Or reconnect with the X-HydraDB-Database header to set a default.",
+		);
+		this.name = "NoDatabaseError";
+	}
+}
+
+/** The database a call runs in: the override, else the default. Throws NoDatabaseError when neither is set. */
+export function requireDatabase(override: string | undefined, fallback: string): string {
+	const database = override?.trim() || fallback;
+
+	if (!database) throw new NoDatabaseError();
+
+	return database;
+}
+
 /** Kept for the name callers already import; the database case of the above. */
 export const DatabaseNotAllowedError = ScopeNotAllowedError;
 
@@ -883,8 +910,13 @@ abstract class Resource {
 		protected readonly raw?: RawTransport,
 	) {}
 
+	/** This connection's default database; empty when it has none. */
+	protected get defaultDatabase(): string {
+		return this.database;
+	}
+
 	protected scope(override?: string, dbOverride?: string): ScopeFields {
-		const database = dbOverride?.trim() || this.database;
+		const database = requireDatabase(dbOverride, this.database);
 
 		// Enforced HERE, on the one path every per-call scope takes, so no tool
 		// can forget to check. The configured defaults are always allowed.
@@ -922,7 +954,7 @@ abstract class Resource {
 		collections: SDK.SearchQueryRequestCollections,
 		dbOverride?: string,
 	): MultiScopeFields {
-		const database = dbOverride?.trim() || this.database;
+		const database = requireDatabase(dbOverride, this.database);
 
 		if (database !== this.database) assertDatabaseAllowed(database, this.allowedDatabases);
 
@@ -977,7 +1009,7 @@ abstract class Resource {
 			known,
 			// A refused database is a decision the user made, not a transport
 			// failure from `path`; it keeps its own type and message.
-			rethrow: (err) => err instanceof ScopeNotAllowedError,
+			rethrow: (err) => err instanceof ScopeNotAllowedError || err instanceof NoDatabaseError,
 			attempt: (signal) => fn({ abortSignal: signal, maxRetries: 0 }),
 		});
 
@@ -1826,7 +1858,7 @@ export class DatabasesResource extends Resource {
 		opts?: RequestOptions,
 	): Promise<Reported<SDK.TenantsTenantDeleteResponse, "database" | "status">> {
 		const scoped = this.scope(undefined, database).database;
-		const connectionDefault = this.scope().database;
+		const connectionDefault = this.defaultDatabase;
 
 		if (scoped === connectionDefault) {
 			throw new Error(

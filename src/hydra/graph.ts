@@ -50,6 +50,20 @@ export interface RequestOptions {
 	signal?: AbortSignal;
 }
 
+/**
+ * The most of one `/byog/query` response this client reads (OSS-133).
+ *
+ * HydraDB returns every row a query produces, with no cap. 16 MB is above any
+ * result a model can use (the tool shows at most 1000 rows) and well below
+ * what would strain the process.
+ */
+export const MAX_QUERY_RESPONSE_BYTES = 16 * 1024 * 1024;
+
+const QUERY_TOO_LARGE_ADVICE =
+	"The query ran: a write in it has been applied. HydraDB does not cap results, so bound the " +
+	"result in the Cypher: add LIMIT, page with ORDER BY ... SKIP $offset LIMIT $limit, or " +
+	"return fewer properties.";
+
 export class GraphResource {
 	private readonly transport: RawTransport;
 
@@ -77,7 +91,12 @@ export class GraphResource {
 			query: params.query,
 			...(params.params != null ? { params: params.params } : {}),
 		};
-		const rows = await this.send<unknown>("/byog/query", "POST", body, opts);
+
+		const rows = await sendRaw<unknown>(this.transport, "/byog/query", "POST", body, {
+			signal: opts?.signal,
+			maxResponseBytes: MAX_QUERY_RESPONSE_BYTES,
+			tooLargeAdvice: QUERY_TOO_LARGE_ADVICE,
+		});
 		// `data` is ALWAYS an array on success — verified against the live API,
 		// including a write with no RETURN, which yields `[]`. So anything else
 		// means the response contract moved, and coercing it to `[]` would

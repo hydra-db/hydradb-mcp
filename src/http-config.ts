@@ -174,6 +174,7 @@ export type RequestHeaders = Record<string, string | string[] | undefined>;
  */
 export interface RequestCredentials {
 	apiKey: string;
+	/** The default database. Empty when the request named none: then every call must pass `database`. */
 	database: string;
 	/**
 	 * Collection scope. ABSENT means the request omits it and the API answers
@@ -195,9 +196,9 @@ export interface RequestCredentials {
  * Resolution is either credentials or the exact HTTP failure to return.
  *
  * The status and message are carried out rather than thrown so the caller can
- * answer with a JSON-RPC error body at the right code — 401 when nothing
- * authenticated the request, 400 when it authenticated but named no database —
- * instead of a generic 500 that tells the client nothing about what to fix.
+ * answer with a JSON-RPC error body at the right code (401 when nothing
+ * authenticated the request) instead of a generic 500 that tells the client
+ * nothing about what to fix.
  */
 export type CredentialResolution =
 	| { ok: true; credentials: RequestCredentials }
@@ -231,10 +232,11 @@ function bearerToken(authorization: string | undefined): string | undefined {
  * The API key and the database resolve TOGETHER, not field-by-field, which is
  * the security-relevant part:
  *   - When the key comes from a request header, the request is
- *     "caller-authenticated" and its database MUST also come from a header. The
+ *     "caller-authenticated" and its database can come ONLY from a header. The
  *     env is NOT consulted for the database, so a caller who sends their own key
- *     but omits `X-HydraDB-Database` is refused (400) rather than silently run
- *     against the operator's env database. Likewise the graph scope defaults to
+ *     but omits `X-HydraDB-Database` gets a connection with no default database
+ *     (each call then names one) rather than one run against the operator's env
+ *     database. Likewise the graph scope defaults to
  *     the request's own database, never the operator's `HYDRADB_GRAPH_DATABASE`.
  *   - When there is no key header, the request is unauthenticated and falls back
  *     entirely to the operator's env credentials — the single-tenant self-host
@@ -289,7 +291,7 @@ export function resolveRequestCredentials(
 			status: 401,
 			message:
 				"Missing Hydra DB credentials. Send `Authorization: Bearer <api-key>` " +
-				"(or the `X-HydraDB-Api-Key` header). Get a key at https://app.hydradb.com.",
+				"(or the `X-HydraDB-Api-Key` header). Get a key at https://dashboard.hydradb.com.",
 		};
 	}
 
@@ -299,20 +301,19 @@ export function resolveRequestCredentials(
 	// arguments remain the sanctioned way to name another database, and those
 	// are checked against the grant's allowed list.
 	const headerDatabase = identity ? identity.database : headerValue(headers, HEADER_DATABASE);
+
 	// A caller-authenticated request takes its database ONLY from the header;
 	// the env database belongs to the operator's identity, not the caller's.
-	const database = callerAuthenticated
-		? headerDatabase
-		: (headerDatabase ?? readEnv(env, "HYDRADB_DATABASE", "HYDRA_DB_TENANT_ID", noopWarn));
-	if (!database) {
-		return {
-			ok: false,
-			status: 400,
-			message:
-				"Missing Hydra DB database. Send the `X-HydraDB-Database` header naming " +
-				"the database (tenant) this request should run against.",
-		};
-	}
+	//
+	// No database is allowed (OSS-123): the connection then has no default, so a
+	// new user can still list and create databases. Every call that needs one
+	// takes `database` or fails with NoDatabaseError. This widens nothing: the
+	// API key alone decides which org's databases a call can reach, and the
+	// header only chose a default inside that org.
+	const database =
+		(callerAuthenticated
+			? headerDatabase
+			: (headerDatabase ?? readEnv(env, "HYDRADB_DATABASE", "HYDRA_DB_TENANT_ID", noopWarn))) ?? "";
 
 	// Collection is a partition WITHIN the resolved database, not a
 	// cross-tenant boundary. An OAuth grant's collection wins, then an
