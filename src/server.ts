@@ -90,7 +90,7 @@ function unknownArgumentsErrorMap(tool: string, label: string, accepted: readonl
 
 		const parts = [
 			`Unknown argument(s) ${label}: ${issue.keys.join(", ")}. Nothing was done.`,
-			`Accepted arguments: ${accepted.join(", ")}.`,
+			accepted.length > 0 ? `Accepted arguments: ${accepted.join(", ")}.` : "This tool takes no arguments.",
 		];
 
 		if (issue.keys.includes("acl") && INGEST_TOOLS.includes(tool)) parts.push(INGEST_ACL_HINT);

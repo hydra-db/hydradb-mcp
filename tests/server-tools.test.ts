@@ -6382,7 +6382,7 @@ test("every tool refuses an unknown argument and lists the ones it accepts", asy
 
 		assert.equal(result.isError, true, `${name} should refuse ${bogus}`);
 		assert.match(text, new RegExp(`Unknown argument\\(s\\) for ${name}: ${bogus}\\.`), name);
-		assert.match(text, /Accepted arguments:/, name);
+		assert.match(text, name === "hydradb_databases" ? /This tool takes no arguments\./ : /Accepted arguments: \w/, name);
 		assert.doesNotMatch(text, /hydradb_update with/, `${name} gets no ingest acl hint`);
 	}
 
