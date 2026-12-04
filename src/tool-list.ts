@@ -1,3 +1,4 @@
+/* oxlint-disable anti-slop/no-unknown-parameters, anti-slop/no-unknown-returns, anti-slop/no-reflect-get, anti-slop/no-reflect-apply -- sdkListHandler reads the MCP SDK's private handler map; its result is parsed with ListToolsResultSchema before use. */
 /**
  * The tools/list answer, made smaller (OSS-122).
  *
@@ -12,38 +13,53 @@
  */
 
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { ListToolsRequestSchema, type ListToolsResult } from "@modelcontextprotocol/sdk/types.js";
-
-type Handler = (request: unknown, extra: unknown) => Promise<unknown>;
+import { ListToolsRequestSchema, ListToolsResultSchema, type Tool } from "@modelcontextprotocol/sdk/types.js";
 
 export interface ToolListFilter {
 	/** The tool names to leave out of this listing. A throw shows every tool. */
 	hidden?: (signal: AbortSignal) => Promise<ReadonlySet<string>>;
 }
 
-function withoutDialect(schema: unknown): unknown {
-	if (schema == null || typeof schema !== "object") return schema;
+/** One listed tool without the `$schema` line on its input and output schemas. */
+function withoutDialect(tool: Tool): Tool {
+	const { $schema: _inputDialect, ...inputSchema } = tool.inputSchema;
+	const compact: Tool = { ...tool, inputSchema };
 
-	const { $schema: _dialect, ...rest } = schema as Record<string, unknown>;
+	if (tool.outputSchema) {
+		const { $schema: _outputDialect, ...outputSchema } = tool.outputSchema;
+		compact.outputSchema = outputSchema;
+	}
 
-	return rest;
+	return compact;
 }
 
 /**
- * Install the filter. Call it after the first tool is registered: the SDK sets
- * its tools/list handler then, and this wraps that handler. Returns false when
- * the handler cannot be found (an SDK change), and the SDK listing stays as is.
+ * The SDK's own tools/list handler. McpServer sets it when the first tool is
+ * registered and offers no public way to wrap it, so it is read from the
+ * Protocol's handler map. Undefined when that map or handler is not there.
+ */
+function sdkListHandler(server: McpServer): ((request: unknown, extra: unknown) => unknown) | undefined {
+	const handlers: unknown = Reflect.get(server.server, "_requestHandlers");
+
+	if (!(handlers instanceof Map)) return undefined;
+
+	const handler: unknown = handlers.get("tools/list");
+
+	return handler instanceof Function ? (request, extra) => Reflect.apply(handler, undefined, [request, extra]) : undefined;
+}
+
+/**
+ * Install the filter. Call it after the first tool is registered. Returns false
+ * when the SDK handler cannot be found (an SDK change); the SDK listing then
+ * stays as it is. tests/tool-list.test.ts fails if that happens.
  */
 export function installToolListFilter(server: McpServer, filter: ToolListFilter = {}): boolean {
-	// SAFETY: `_requestHandlers` is the Protocol's handler map (SDK 1.x). It is read once, and a
-	// missing map or handler only turns the filter off. tests/tool-list.test.ts fails if that happens.
-	const handlers = (server.server as unknown as { _requestHandlers?: Map<string, Handler> })._requestHandlers;
-	const sdkList = handlers?.get("tools/list");
+	const sdkList = sdkListHandler(server);
 
 	if (!sdkList) return false;
 
 	server.server.setRequestHandler(ListToolsRequestSchema, async (request, extra) => {
-		const listed = (await sdkList(request, extra)) as ListToolsResult;
+		const listed = ListToolsResultSchema.parse(await sdkList(request, extra));
 		let hidden: ReadonlySet<string> = new Set();
 
 		try {
@@ -52,18 +68,7 @@ export function installToolListFilter(server: McpServer, filter: ToolListFilter 
 			// Showing too much costs context; hiding a tool by mistake costs a capability.
 		}
 
-		return {
-			...listed,
-			tools: listed.tools
-				.filter((tool) => !hidden.has(tool.name))
-				.map((tool) => ({
-					...tool,
-					inputSchema: withoutDialect(tool.inputSchema) as typeof tool.inputSchema,
-					...(tool.outputSchema
-						? { outputSchema: withoutDialect(tool.outputSchema) as typeof tool.outputSchema }
-						: {}),
-				})),
-		};
+		return { ...listed, tools: listed.tools.filter((tool) => !hidden.has(tool.name)).map(withoutDialect) };
 	});
 
 	return true;

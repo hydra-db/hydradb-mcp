@@ -1466,8 +1466,10 @@ const SCENARIOS: Scenario[] = [
 
 // --- Setup and teardown ------------------------------------------------------
 
-function serverEnv(cfg: LiveConfig, database: string): Record<string, string> {
-	return { HYDRADB_API_KEY: cfg.apiKey, HYDRADB_BASE_URL: cfg.baseUrl, HYDRADB_DATABASE: database };
+function serverEnv(cfg: LiveConfig, database: string) {
+	// HYDRADB_MCP_CONNECTOR_TOOLS=1: completeness.tools compares every registered tool with the
+	// scenarios, and the default listing hides 13 connector tools while the org has no connector.
+	return { HYDRADB_API_KEY: cfg.apiKey, HYDRADB_BASE_URL: cfg.baseUrl, HYDRADB_DATABASE: database, HYDRADB_MCP_CONNECTOR_TOOLS: "1" };
 }
 
 async function waitForReady(stdio: Session, database: string) {

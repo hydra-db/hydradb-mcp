@@ -19,14 +19,16 @@ afterEach(() => {
 });
 
 /** A server over a partial SDK whose connector list returns `connectors` (or throws when it is an Error). */
-async function connectorServer(t: TestContext, connectors: Record<string, unknown>[] | Error) {
+async function connectorServer(t: TestContext, connectors: Record<string, unknown>[] | Error, options: { toolListUpdates?: boolean } = {}) {
 	const calls: string[] = [];
 	const state = { connectors };
+
 	const sdk = {
 		context: {},
 		connectors: {
 			list: async () => {
 				calls.push("list");
+
 				if (state.connectors instanceof Error) throw state.connectors;
 
 				return { connectors: state.connectors };
@@ -39,8 +41,9 @@ async function connectorServer(t: TestContext, connectors: Record<string, unknow
 			},
 		},
 	};
+
 	const hydra = new HydraDB({ token: "t", database: "db", maxRetries: 0 }, sdk as unknown as HydraDBClient);
-	const server = createHydraDBServer(hydra);
+	const server = createHydraDBServer(hydra, undefined, options);
 	const client = new Client({ name: "tool-list-tests", version: "1" });
 	const [ct, st] = InMemoryTransport.createLinkedPair();
 	await Promise.all([server.connect(st), client.connect(ct)]);
@@ -61,6 +64,7 @@ test("with no connector, the default listing shows only the connector entry tool
 	const listed = await names(client);
 
 	for (const name of CONNECTOR_ENTRY_TOOL_NAMES) assert.ok(listed.includes(name), `${name} is listed`);
+
 	for (const name of MANAGEMENT) assert.ok(!listed.includes(name), `${name} is hidden`);
 	assert.ok(listed.includes(TOOL_NAMES.QUERY));
 	assert.equal(MANAGEMENT.length, 13);
@@ -120,7 +124,30 @@ test("connector_list that finds a new connector tells the client the tool list c
 	await new Promise((resolve) => setImmediate(resolve));
 
 	assert.equal(changed, 1);
+
 	for (const name of CONNECTOR_TOOL_NAMES) assert.ok((await names(client)).includes(name));
+});
+
+test("on the hosted transport, connector_list that finds a connector says to list the tools again", async (t) => {
+	const { client } = await connectorServer(t, [{ connectorId: "c1", name: "Slack", provider: "slack" }], { toolListUpdates: false });
+	const result = await client.callTool({ name: TOOL_NAMES.CONNECTOR_LIST, arguments: {} });
+
+	assert.match(text(result), /list the tools again or reconnect/);
+});
+
+test("a client that gets list updates sees no re-list hint", async (t) => {
+	const { client } = await connectorServer(t, [{ connectorId: "c1", name: "Slack", provider: "slack" }]);
+	const result = await client.callTool({ name: TOOL_NAMES.CONNECTOR_LIST, arguments: {} });
+
+	assert.doesNotMatch(text(result), /list the tools again/);
+});
+
+test("HYDRADB_MCP_CONNECTOR_TOOLS=1 on the hosted transport adds no re-list hint", async (t) => {
+	process.env.HYDRADB_MCP_CONNECTOR_TOOLS = "1";
+	const { client } = await connectorServer(t, [{ connectorId: "c1", name: "Slack", provider: "slack" }], { toolListUpdates: false });
+	const result = await client.callTool({ name: TOOL_NAMES.CONNECTOR_LIST, arguments: {} });
+
+	assert.doesNotMatch(text(result), /list the tools again/);
 });
 
 test("listed schemas carry no $schema dialect line", async (t) => {
@@ -149,10 +176,12 @@ type Wire = { method: string; path: string; body: Record<string, unknown> };
 
 async function noDefaultServer(t: TestContext, config: Partial<HydraConfig> = {}) {
 	const calls: Wire[] = [];
+
 	const fetchFn: typeof fetch = async (input, init) => {
 		const url = new URL(String(input));
 		const call = { method: init?.method ?? "GET", path: url.pathname, body: JSON.parse(String(init?.body ?? "{}")) };
 		calls.push(call);
+
 		const data =
 			call.path === "/databases" && call.method === "GET"
 				? { success: true, databases: ["alpha", "beta"] }
@@ -162,6 +191,7 @@ async function noDefaultServer(t: TestContext, config: Partial<HydraConfig> = {}
 
 		return new Response(JSON.stringify(data), { headers: { "content-type": "application/json" } });
 	};
+
 	const cfg = { token: "t", database: "", baseUrl: "https://offline.invalid", maxRetries: 0, ...config };
 	const sdk = new SdkClient({ token: cfg.token, baseUrl: cfg.baseUrl, fetch: fetchFn, maxRetries: 0, timeoutInSeconds: 1 });
 	const hydra = new HydraDB(cfg, sdk);
@@ -201,6 +231,7 @@ test("with no default database, hydradb_database_create works", async (t) => {
 
 test("with no default database, data tools refuse with a clear error and send nothing", async (t) => {
 	const { client, calls } = await noDefaultServer(t);
+
 	const attempts: [string, Record<string, unknown>][] = [
 		[TOOL_NAMES.QUERY, { query: "anything" }],
 		[TOOL_NAMES.INGEST, { text: "a fact", title: "Fact" }],
@@ -222,6 +253,7 @@ test("with no default database, data tools refuse with a clear error and send no
 		assert.match(text(result), /hydradb_databases/, name);
 		assert.match(text(result), /pass `database`/, name);
 	}
+
 	assert.deepEqual(calls, []);
 });
 

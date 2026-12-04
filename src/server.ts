@@ -376,6 +376,12 @@ export interface ServerOptions {
 	 * throw from it is swallowed; it must not wait on anything.
 	 */
 	onToolCall?: (call: ToolCall) => void;
+	/**
+	 * Whether the client can get `notifications/tools/list_changed` from this
+	 * server (default true). The hosted transport builds a server per request,
+	 * so a later call cannot refresh a listing an earlier request answered.
+	 */
+	toolListUpdates?: boolean;
 }
 
 type RequestHeaders = Record<string, string | string[] | undefined>;
@@ -685,6 +691,11 @@ function sentence(text: string): string {
 
 	return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
+
+/** For a client that listed the tools while the org had no connector and cannot be told to list again. */
+const CONNECTOR_TOOLS_RELIST_HINT =
+	`If ${TOOL_NAMES.CONNECTOR_SYNC} and the other connector management tools are not in your tool list, ` +
+	"list the tools again or reconnect this MCP server: the list leaves them out while the org has no connector.";
 
 /** How long tools/list waits for the connector count before it lists every connector tool. */
 const CONNECTOR_PROBE_MS = 3000;
@@ -5641,10 +5652,17 @@ export function createHydraDBServer(
 			async (input, signal) => {
 				const listed = await connectorTools.list({ provider: input.provider, includeHealth: input.include_health }, { signal });
 
+				const found = Array.isArray(listed.data?.connectors) && listed.data.connectors.length > 0;
+
 				// A connector made since tools/list hid the family: tell a stateful client to list again.
-				if (connectorToolsHidden && Array.isArray(listed.data?.connectors) && listed.data.connectors.length > 0) {
+				if (connectorToolsHidden && found) {
 					connectorToolsHidden = false;
 					server.sendToolListChanged();
+				}
+
+				// A per-request server cannot know what the client listed earlier, nor notify it.
+				if (found && options.toolListUpdates === false && connectorConfig.listing === "auto") {
+					return { ...listed, text: `${listed.text}\n\n${CONNECTOR_TOOLS_RELIST_HINT}` };
 				}
 
 				return listed;
