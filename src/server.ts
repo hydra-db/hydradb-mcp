@@ -2638,6 +2638,10 @@ export function createHydraDBServer(
 			// server's message stay, so analytics still counts the call as a 4xx.
 			if (!(error instanceof HydraWrapperError) || error.status !== 404) throw error;
 
+			// A missing database is also a 404. The id is not the problem then,
+			// and its own message already says what to do.
+			if (/\bDATABASE_NOT_FOUND\b/.test(error.message)) throw error;
+
 			// Report the scope actually searched: an omitted collection falls back
 			// to the configured one, not to the whole database.
 			const scope = singleScope(args);

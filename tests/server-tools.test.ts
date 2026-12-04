@@ -6359,3 +6359,30 @@ test("hydradb_inspect 404 says where valid ids come from", async () => {
 		assert.deepEqual(calls.map((c) => c.errorStatus), [404]);
 	}
 });
+
+// A 404 for a missing database is not a missing source: the id hint would
+// send the agent to list ids in a database that does not exist.
+test("hydradb_inspect 404 for a missing database keeps the API text only", async () => {
+	const { hydra } = mockHydra();
+	const message = "Hydra DB /context/inspect → 404: DATABASE_NOT_FOUND: Database 'nope' not found. Use GET /databases to list active databases.";
+
+	hydra.context.inspect = () => Promise.reject(new HydraWrapperError(message, "/context/inspect", { status: 404 }));
+	const calls: { errorStatus?: number }[] = [];
+	const server = createHydraDBServer(hydra, undefined, { onToolCall: (c) => calls.push(c) });
+	const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+	const client = new Client({ name: "test", version: "0.0.0" });
+
+	await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+	const result = await client.callTool({ name: "hydradb_inspect", arguments: { id: "x", database: "nope" } });
+
+	assert.equal(result.isError, true);
+	const text = toolText(result);
+
+	assert.match(text, /DATABASE_NOT_FOUND/);
+	assert.doesNotMatch(text, /No source with id/);
+	assert.doesNotMatch(text, /Repeating this id/);
+
+	await client.close();
+	assert.deepEqual(calls.map((c) => c.errorStatus), [404]);
+});
