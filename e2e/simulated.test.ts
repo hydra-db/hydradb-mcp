@@ -20,6 +20,7 @@ import {
 	missingInText,
 	UPDATE_BODY_KEYS,
 } from "./data.js";
+import { restHintsToTools } from "../src/rest-hints.js";
 import { startStdio, type StdioServer, type ToolAnswer } from "./harness.js";
 import { type Exchange, loadFixtures, type Outcome, OUTCOMES, ROUTES, SIMULATED_ERRORS, Simulator } from "./simulator.js";
 
@@ -128,12 +129,16 @@ const CONNECTOR_CLASS: Partial<Record<Outcome, RegExp>> = {
 	"503": /temporarily unavailable/,
 };
 
+/** The server's message as the MCP shows it: its REST next steps name the tools instead (OSS-125). */
 function serverMessage(outcome: Outcome): string | undefined {
 	if (outcome === "400" || outcome === "401" || outcome === "404") {
-		return (fixtures.errors[outcome].body as { error: { message: string } }).error.message;
+		// SAFETY: the recorded 400/401/404 fixtures are v2 error envelopes, as the line before this change read them.
+		return restHintsToTools((fixtures.errors[outcome].body as { error: { message: string } }).error.message);
 	}
 
-	if (outcome === "403" || outcome === "429" || outcome === "500" || outcome === "503") return SIMULATED_ERRORS[outcome].message;
+	if (outcome === "403" || outcome === "429" || outcome === "500" || outcome === "503") {
+		return restHintsToTools(SIMULATED_ERRORS[outcome].message);
+	}
 
 	return undefined;
 }
@@ -164,6 +169,8 @@ function assertCell(probe: Probe, outcome: Outcome, answer: ToolAnswer, sent: Ex
 	assert.ok(answer.ms < CELL_BUDGET_MS, `${what} took ${answer.ms}ms`);
 	assert.ok(!shown.includes(KEY) && !shown.includes(KEY.split(".")[1]), `${what} printed the API key`);
 	assert.doesNotMatch(answer.text, /\bundefined\b|\[object Object\]|\bNaN\b/, `${what} printed a broken value: ${answer.text}`);
+	// OSS-125: an agent here cannot send HTTP requests, so a next step must name a tool.
+	assert.doesNotMatch(answer.text, /\b(?:GET|POST|DELETE) \/(?:databases|byog|query)\b/, `${what} named a REST endpoint: ${answer.text}`);
 	assert.ok(sent.length >= 1, `${what} never reached ${probe.route}`);
 
 	if (probe.write && AMBIGUOUS.includes(outcome)) {

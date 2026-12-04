@@ -34,6 +34,12 @@ export interface DatabaseToolsConfig {
 export interface ConnectorConfig {
 	/** Whether the connector tools are registered at all. */
 	enabled: boolean;
+	/**
+	 * Which connector tools tools/list shows. "auto" (the default) shows only the
+	 * entry tools while the org has no connector; "all" always shows the whole
+	 * family. Every registered tool stays callable in both modes.
+	 */
+	listing: "auto" | "all";
 	/** Browser dashboard origin used for credential completion links. */
 	dashboardUrl: string;
 }
@@ -222,8 +228,12 @@ export function resolveConnectorConfig(
 	env: EnvSource = process.env,
 	warn: WarnFn = defaultWarn,
 ): ConnectorConfig {
+	const raw = env.HYDRADB_MCP_CONNECTOR_TOOLS?.trim().toLowerCase();
+	const auto = raw == null || raw === "" || raw === "auto";
+
 	return {
-		enabled: flag(env.HYDRADB_MCP_CONNECTOR_TOOLS, true),
+		enabled: auto || flag(raw, true),
+		listing: auto ? "auto" : "all",
 		dashboardUrl: dashboardOrigin(env.HYDRADB_OAUTH_ISSUER, warn),
 	};
 }

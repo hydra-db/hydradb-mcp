@@ -34,7 +34,7 @@ test("canonical HYDRADB_* names are read as primary with no warning", () => {
 			database: "db",
 			collection: "default",
 		},
-		connectors: { enabled: true, dashboardUrl: "https://app.hydradb.com" },
+		connectors: { enabled: true, listing: "auto", dashboardUrl: "https://app.hydradb.com" },
 		databaseTools: { enabled: true },
 	});
 	assert.deepEqual(messages, []);

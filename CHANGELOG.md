@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   many relations share one timestamp, the API can return a page with no cursor.
   The tool now asks again with a larger limit (up to 200) to get a cursor.
   `has_more` is now true whenever more relations exist, as the text says;
-  `next_cursor` is null when the rest cannot be paged.
+  `next_cursor` is null when the rest cannot be paged. An empty page that is
+  truncated is not the end, so the memory-graph fallback does not replace it.
 - `hydradb_subgraph` and `hydradb_relations` found nothing for a memory id from
   `hydradb_query` or `hydradb_list` unless the caller passed `kind: "memory"`.
   With `kind` unset they now look in memory when knowledge has nothing, and say

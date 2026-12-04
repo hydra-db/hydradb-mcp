@@ -2495,9 +2495,11 @@ test("hydradb_status reports per-source indexing state", async () => {
 	assert.match(out, /s1: completed/);
 	assert.match(out, /s2: graph_creation/);
 	assert.match(out, /s3: errored .* extraction timed out \[TIMEOUT\]/);
-	// graph_creation is a real live value that is not final, so it counts as
-	// still in progress; errored is final, so it does not (ENG-3906).
-	assert.match(out, /1 still indexing/);
+	// graph_creation is not final, but it is past the vector index, so it is
+	// searchable and must not be called "not yet searchable" (OSS-124);
+	// errored is final, so it is not pending at all (ENG-3906).
+	assert.match(out, /1 in graph_creation — already searchable/);
+	assert.doesNotMatch(out, /not yet searchable/);
 
 	await client2.close();
 });
@@ -6369,6 +6371,29 @@ test("hydradb_relations does not call an empty truncated page the end", async ()
 	assert.equal(withCursor.structured.has_more, true);
 	assert.doesNotMatch(withCursor.text, /No more relations/);
 	assert.match(withCursor.text, /pass cursor=1767225500.5/);
+});
+
+// OSS-120 + OSS-121: an empty truncated knowledge page is not "none", so the
+// memory-graph fallback must not replace it.
+test("hydradb_relations does not fall back to memory from an empty truncated knowledge page", async () => {
+	const kinds: unknown[] = [];
+
+	const { text, structured } = await relationsCall({ id: "doc-1" }, (args: { kind?: string }) => {
+		kinds.push(args.kind);
+
+		const page = args.kind === "memory"
+			? { relations: [triplet("Mem", "likes", "Tea")], isTruncated: false }
+			: { relations: [], isTruncated: true, nextCursor: 1767225500.5 };
+
+		return Promise.resolve({ data: page, success: true });
+	});
+
+	assert.deepEqual(kinds, [undefined]);
+	assert.equal(structured.kind, null);
+	assert.equal(structured.has_more, true);
+	assert.equal(structured.next_cursor, 1767225500.5);
+	assert.doesNotMatch(text, /memory-graph relations/);
+	assert.match(text, /No relations on this page for doc-1\. More relations exist: pass cursor=1767225500.5 for the next page/);
 });
 
 test("hydradb_relations refuses a blank id instead of reading the whole collection", async () => {

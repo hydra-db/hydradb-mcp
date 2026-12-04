@@ -91,6 +91,8 @@ export {
 	assertCollectionAllowed,
 	assertDatabaseAllowed,
 	DatabaseNotAllowedError,
+	NoDatabaseError,
+	requireDatabase,
 	ScopeNotAllowedError,
 } from "./client.js";
 

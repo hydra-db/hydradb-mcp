@@ -214,7 +214,7 @@ export function protectedResourceMetadata(config: OAuthConfig): Record<string, u
 		scopes_supported: [SCOPE],
 		bearer_methods_supported: ["header"],
 		resource_name: "Hydra DB MCP",
-		resource_documentation: "https://docs.hydradb.com/mcp",
+		resource_documentation: "https://docs.hydradb.com/plugins/mcp",
 	};
 }
 

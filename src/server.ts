@@ -10,7 +10,8 @@ import type { JsonValue, ListedFields, PageInfo, SourceListItem } from "./adapte
 import { resolveConfig, resolveConnectorConfig, resolveDatabaseToolsConfig, resolveGraphConfig } from "./config.js";
 import type { ConnectorConfig, DatabaseToolsConfig, GraphConfig } from "./config.js";
 import { type ConnectorToolResponse, ConnectorTools } from "./connectors.js";
-import { renderRecalledContext } from "./context.js";
+import { chunkKind, renderRecalledContext } from "./context.js";
+import { restHintsToTools } from "./rest-hints.js";
 import { COLLECTION_PATTERN, MAX_BODY_BYTES, renderRows } from "./cypher.js";
 import { extname } from "node:path";
 
@@ -24,6 +25,7 @@ import {
 	assertCollectionAllowed,
 	assertDatabaseAllowed,
 	hasEntries,
+	requireDatabase,
 } from "./hydra/index.js";
 import type {
 	ContextKind,
@@ -40,7 +42,8 @@ import type {
 import { logger } from "./logger.js";
 import type { ToolCall } from "./telemetry.js";
 import { type TableInspectionReports, recordTypeReportSchema, recordTypeSchema, renderTableQuery, tableExtractionSchema, tableQuerySchema } from "./record-type.js";
-import { ALIAS_REPLACEMENTS, CONNECTOR_TOOL_NAMES, type DATABASE_TOOL_NAMES, DEPRECATED_TOOL_NAMES, TOOL_NAMES } from "./tool-names.js";
+import { installToolListFilter } from "./tool-list.js";
+import { ALIAS_REPLACEMENTS, CONNECTOR_ENTRY_TOOL_NAMES, CONNECTOR_TOOL_NAMES, type DATABASE_TOOL_NAMES, DEPRECATED_TOOL_NAMES, TOOL_NAMES } from "./tool-names.js";
 import type { IngestItemOutcome, IngestOutcome, IngestRejectedItem, MemoryResultItem } from "./types.js";
 import { SERVER_VERSION } from "./version.js";
 
@@ -249,6 +252,15 @@ const MAX_INGEST_BYTES = 8 * 1024 * 1024;
 
 const MAX_CUSTOM_INSTRUCTIONS_CHARS = 4_000;
 
+/** Most JSON characters of graph rows in one result's structuredContent (OSS-133). */
+const GRAPH_STRUCTURED_ROWS_CHARS = 100_000;
+
+/** Database names the API accepts (tenants.ValidateTenantName): lowercase letters, digits, '-' and '_'. */
+const DATABASE_NAME_PATTERN = /^[a-z0-9_-]+$/;
+
+/** tenants.MaxTenantIDLength. */
+const DATABASE_NAME_MAX_CHARS = 255;
+
 const turnSchema = z.object({
 	user: z
 		.string()
@@ -422,6 +434,12 @@ export interface ServerOptions {
 	 * throw from it is swallowed; it must not wait on anything.
 	 */
 	onToolCall?: (call: ToolCall) => void;
+	/**
+	 * Whether the client can get `notifications/tools/list_changed` from this
+	 * server (default true). The hosted transport builds a server per request,
+	 * so a later call cannot refresh a listing an earlier request answered.
+	 */
+	toolListUpdates?: boolean;
 }
 
 type RequestHeaders = Record<string, string | string[] | undefined>;
@@ -732,6 +750,21 @@ function sentence(text: string): string {
 	return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
+/** For a client that listed the tools while the org had no connector and cannot be told to list again. */
+const CONNECTOR_TOOLS_RELIST_HINT =
+	`If ${TOOL_NAMES.CONNECTOR_SYNC} and the other connector management tools are not in your tool list, ` +
+	"list the tools again or reconnect this MCP server: the list leaves them out while the org has no connector.";
+
+/** How long tools/list waits for the connector count before it lists every connector tool. */
+const CONNECTOR_PROBE_MS = 3000;
+
+/** The connector tools that need an existing connector: the default listing hides them while there is none. */
+const CONNECTOR_ENTRY_TOOLS = new Set<string>(CONNECTOR_ENTRY_TOOL_NAMES);
+
+const CONNECTOR_MANAGEMENT_TOOL_NAMES: readonly string[] = CONNECTOR_TOOL_NAMES.filter(
+	(name) => !CONNECTOR_ENTRY_TOOLS.has(name),
+);
+
 export function createHydraDBServer(
 	hydraOverride?: HydraDB,
 	/**
@@ -782,6 +815,8 @@ export function createHydraDBServer(
 	}
 
 	const connectorTools = new ConnectorTools(hydra, connectorConfig.dashboardUrl);
+	// Set by the last tools/list on this server: whether it left the connector management tools out.
+	let connectorToolsHidden = false;
 
 	// --- Handlers (shared by canonical tools and their deprecated aliases) ---
 
@@ -897,7 +932,7 @@ export function createHydraDBServer(
 		// Trimmed, with the connection's database as the fallback: the same
 		// value the query client resolves, so every message names the database
 		// that was actually searched.
-		const database = args.database?.trim() || hydra.database;
+		const database = requireDatabase(args.database, hydra.database);
 		let scopeCollection = args.collection;
 		let scopeCollections = args.collections;
 		let widened: string[] | undefined;
@@ -1134,7 +1169,8 @@ export function createHydraDBServer(
 		// a model copies it verbatim rather than reformatting it.
 		const legend =
 			`\n\n---\nEach [id: …] is a source id: pass one to ${TOOL_NAMES.INSPECT} for that ` +
-			`source's content, or to ${TOOL_NAMES.DELETE} to remove it. Keep the resolved database, the source's collection, and your ACL on follow-up calls. ` +
+			`source's content, or to ${TOOL_NAMES.DELETE} to remove it. Pass the \`kind\` shown next to the id to ` +
+			`${TOOL_NAMES.DELETE}, ${TOOL_NAMES.SUBGRAPH} and ${TOOL_NAMES.RELATIONS}. Keep the resolved database, the source's collection, and your ACL on follow-up calls. ` +
 			`For a multi-collection result without a source collection, resolve that scope before inspecting; do not guess. ` +
 			`Continue inspect slices with next_args until has_more is false; a slice is not the whole document.` +
 			feedbackLine;
@@ -1158,12 +1194,17 @@ export function createHydraDBServer(
 
 			const followScope = { database, ...(collection != null ? { collection } : {}), ...(args.acl != null ? { acl: args.acl } : {}) };
 
+			// The family this chunk came from, so `kind` can be passed on (OSS-121).
+			const chunkFamily = kind !== "all" ? kind : chunkKind(chunk.sourceType);
+
+			// `undefined` fields are dropped when the result is serialised.
 			const ref = {
 				id: chunk.id, collection: collection ?? null,
+				kind: chunkFamily,
 				...(chunk.sourceTitle ? { title: chunk.sourceTitle } : {}),
 				...(scopeKnown ? {
 					inspect_args: { id: chunk.id, ...followScope },
-					...(kind !== "all" ? { list_args: { kind, ids: [chunk.id], ...followScope } } : {}),
+					list_args: chunkFamily != null ? { kind: chunkFamily, ids: [chunk.id], ...followScope } : undefined,
 				} : { scope_unresolved: true }),
 			};
 
@@ -1840,8 +1881,17 @@ export function createHydraDBServer(
 			? `Hydra DB rejected every ingest item (${res.failed_count} failed).`
 			: `Stored ${res.success_count} item(s); rejected ${res.failed_count}.`;
 
+		// OSS-125: the ids were only in structuredContent, and many clients give
+		// the model the text alone. Without them a batch item cannot be updated,
+		// inspected or deleted later.
+		const idLines = outcome.items
+			.filter((item) => item.id !== "")
+			.map((item) => `\n  items[${item.index}]: ${item.id} (${item.status})`)
+			.join("");
+
 		const result = structuredResult(
 			summary +
+			(idLines !== "" ? `\nIds by item:${idLines}` : "") +
 			(outcome.indexing_pending ? indexingNote(res) : "") +
 			ingestIssues(res),
 			outcome,
@@ -2276,11 +2326,11 @@ export function createHydraDBServer(
 
 		const limit = args.limit ?? RELATIONS_DEFAULT_LIMIT;
 
-		const read = async (pageLimit: number) => toRelationList(
+		const read = async (kind: "memory" | "knowledge" | undefined, pageLimit: number) => toRelationList(
 			await hydra.context.relations(
 				{
 					id: args.id,
-					kind: args.kind,
+					kind,
 					limit: pageLimit,
 					cursor: args.cursor,
 					acl: args.acl,
@@ -2295,17 +2345,52 @@ export function createHydraDBServer(
 		// When such a group runs past what it read, the API returns the page
 		// truncated with no cursor, and the rest of the graph cannot be reached.
 		// A larger limit reads past the group and gets a cursor, so ask again.
-		let pageLimit = limit;
-		let res = await read(pageLimit);
+		const readPage = async (kind: "memory" | "knowledge" | undefined) => {
+			let pageLimit = limit;
+			let page = await read(kind, pageLimit);
 
-		while (res.is_truncated && res.next_cursor == null && res.relations.length >= pageLimit && pageLimit < RELATIONS_MAX_LIMIT) {
-			pageLimit = Math.min(pageLimit * 4, RELATIONS_MAX_LIMIT);
-			res = await read(pageLimit);
+			while (page.is_truncated && page.next_cursor == null && page.relations.length >= pageLimit && pageLimit < RELATIONS_MAX_LIMIT) {
+				pageLimit = Math.min(pageLimit * 4, RELATIONS_MAX_LIMIT);
+				page = await read(kind, pageLimit);
+			}
+
+			return page;
+		};
+
+		let res = await readPage(args.kind);
+
+		// OSS-121: unset reads the knowledge graph, but an id from hydradb_query
+		// or hydradb_list is often a memory. Look there before saying "none".
+		// Only for an id: a collection read with `kind` unset is the knowledge
+		// graph, as documented. Only on a first page: a cursor belongs to the
+		// graph that issued it.
+		const fallBack = args.kind == null && args.id != null && args.cursor == null;
+		let foundIn: "memory" | undefined;
+
+		// OSS-120: an empty page that is truncated is not "none": the knowledge
+		// graph has more, so do not replace it with the memory graph.
+		if (fallBack && res.relations.length === 0 && !res.is_truncated) {
+			const memory = await readPage("memory");
+
+			if (memory.relations.length > 0) {
+				res = memory;
+				foundIn = "memory";
+			}
 		}
+
+		// The graph the page came from, so a follow-up page reads the same one.
+		const readKind = foundIn ?? args.kind;
 
 		const resolvedScope = singleScope(args);
 
 		const subject = args.id != null ? args.id : "this collection";
+
+		const graphNote =
+			foundIn != null
+				? `\nThese are memory-graph relations: \`kind\` was not given and the knowledge graph has none for ${subject}.`
+				: args.kind == null && args.id == null
+					? `\nThis is the knowledge graph only. Memories have their own graph: pass kind: "memory" to read it.`
+					: "";
 
 		// The server pages by timestamp: a truncated page normally carries the
 		// cursor that continues it. Truncated without one cannot be continued,
@@ -2325,6 +2410,7 @@ export function createHydraDBServer(
 
 		const structured = {
 			id: args.id ?? null,
+			kind: readKind ?? null,
 			resolved_scope: resolvedScope,
 			relations,
 			shown: relations.length,
@@ -2332,22 +2418,32 @@ export function createHydraDBServer(
 			structural_truncated: res.structural_truncated,
 			has_more: res.is_truncated,
 			next_cursor: hasMoreRelations ? res.next_cursor : null,
-			next_args: hasMoreRelations ? { ...args, limit, cursor: res.next_cursor } : undefined,
+			// `kind` is the graph this page came from; `undefined` keeps an unset one unset.
+			next_args: hasMoreRelations ? { ...args, kind: readKind, limit, cursor: res.next_cursor } : undefined,
 		};
 
 		// The way on from a truncated page: its cursor, or why there is none.
 		const continuation = hasMoreRelations
-			? `More relations exist: pass cursor=${res.next_cursor} for the next page.`
+			? `More relations exist: pass cursor=${res.next_cursor}${foundIn != null ? ' with kind: "memory"' : ""} for the next page.`
 			: `More relations exist, but the server returned no cursor to continue; raise \`limit\` or pass an \`id\` to narrow.`;
 
 		if (relations.length === 0) {
 			// An empty page can still be truncated; then it is not the end.
+			// Otherwise name the graphs actually read, and how to read the other one.
+			const looked = fallBack
+				? " in the knowledge graph or the memory graph"
+				: args.kind == null
+					? ' in the knowledge graph (memories have their own graph: pass kind: "memory")'
+					: args.kind === "knowledge"
+						? ' in the knowledge graph (the memory graph was not read: pass kind: "memory" for it)'
+						: ' in the memory graph (the knowledge graph was not read: pass kind: "knowledge" for it)';
+
 			return structuredResult(
 				res.is_truncated
 					? `No relations on this page for ${subject}. ${continuation}`
 					: args.cursor != null
 						? `No more relations for ${subject}.`
-						: `No graph relations for ${subject}${args.id != null ? " — the item may not exist here, may have no extracted relations yet, or may still be indexing" : ""}.\n${scopeText(resolvedScope)}`,
+						: `No graph relations for ${subject}${looked}${args.id != null ? " — the item may not exist here, may have no extracted relations yet, or may still be indexing" : ""}.\n${scopeText(resolvedScope)}`,
 				structured,
 			);
 		}
@@ -2369,7 +2465,7 @@ export function createHydraDBServer(
 		const tail = tied + (res.is_truncated ? continuation : "That is all of them.");
 
 		return structuredResult(
-			`${relations.length} relation${relations.length === 1 ? "" : "s"} for ${subject}:\n${scopeText(resolvedScope)}\n\n` +
+			`${relations.length} relation${relations.length === 1 ? "" : "s"} for ${subject}:\n${scopeText(resolvedScope)}${graphNote}\n\n` +
 				`${lines.join("\n")}\n\n${tail}` +
 				(res.structural_count > 0
 					? ` ${res.structural_count} structural link(s) (entity presence, comments, attachments, people) were also returned` +
@@ -2565,10 +2661,10 @@ export function createHydraDBServer(
 
 		logger.debug(`${TOOL_NAMES.SUBGRAPH}: ${id}`);
 
-		const res = await hydra.context.subgraph(
+		const read = (kind: "memory" | "knowledge" | undefined) => hydra.context.subgraph(
 			{
 				id,
-				kind: args.kind,
+				kind,
 				depth: args.depth,
 				maxSources: args.max_sources,
 				acl: args.acl,
@@ -2578,21 +2674,56 @@ export function createHydraDBServer(
 			{ signal },
 		);
 
+		let res = await read(args.kind);
+
 		// Soft failure, like inspect: the server's own message, flagged.
 		if (!res.success) {
 			return errorResult(`Could not read the subgraph of ${id}: ${res.message || "unknown error"}`);
 		}
 
+		// OSS-121: the server reads the knowledge graph when `kind` is unset, but
+		// hydradb_query and hydradb_list return memory ids too, and their output
+		// gives the caller no reason to pass `kind`. So an unset kind that finds
+		// nothing in knowledge looks in memory before it says "not found".
+		let foundIn: "memory" | undefined;
+
+		if (args.kind == null && (res.sources ?? []).length === 0) {
+			const memory = await read("memory");
+
+			// Knowledge has no such item, and memory could not be checked: that is
+			// not "not found", so it is reported as the failure it is.
+			if (!memory.success) {
+				return errorResult(
+					`Could not read the subgraph of ${id}: knowledge has no item with this id, and the memory read failed: ` +
+						`${memory.message || "unknown error"}`,
+				);
+			}
+
+			if ((memory.sources ?? []).length > 0) {
+				res = memory;
+				foundIn = "memory";
+			}
+		}
+
 		const members = res.sources ?? [];
 
 		if (members.length === 0) {
+			const looked =
+				args.kind != null
+					? `as ${args.kind === "memory" ? "a memory" : "knowledge"}`
+					: "in knowledge or in memory";
+
+			const other = args.kind === "memory" ? "knowledge" : "memory";
+
 			return structuredResult(
-				`No item with id ${id} was found in this collection, so there is no subgraph to show. ` +
+				`No item with id ${id} was found ${looked} in this collection, so there is no subgraph to show. ` +
+					(args.kind != null ? `If the id is ${other === "memory" ? "a memory" : "knowledge"}, leave \`kind\` unset or pass kind: "${other}". ` : "") +
 					`Ids come from ${TOOL_NAMES.QUERY} or ${TOOL_NAMES.LIST}; check the collection as well as the id.`,
 				// Same keys as a populated result: a client reading
 				// structuredContent should not have to branch on which shape it got.
 				{
 					seed_id: id,
+					kind: args.kind ?? null,
 					member_count: 0,
 					max_depth_reached: 0,
 					truncated: false,
@@ -2611,6 +2742,9 @@ export function createHydraDBServer(
 		const ordered = [...members].sort((a, b) => a.depth - b.depth);
 
 		const lines: string[] = [
+			...(foundIn != null
+				? [`${id} is a memory, so this is the memory graph (\`kind\` was not given and the knowledge graph has no item with this id).`]
+				: []),
 			members.length === 1 && !res.is_truncated
 				? `${id} stands alone: nothing in the graph links to it yet.`
 				: `${members.length} item${members.length === 1 ? "" : "s"} connected to ${id} through ${hops} hop${hops === 1 ? "" : "s"}` +
@@ -2662,6 +2796,7 @@ export function createHydraDBServer(
 
 		return structuredResult(lines.join("\n"), {
 			seed_id: res.seed_source_id || id,
+			kind: foundIn ?? args.kind ?? null,
 			member_count: members.length,
 			max_depth_reached: hops,
 			truncated: Boolean(res.is_truncated),
@@ -2842,15 +2977,41 @@ export function createHydraDBServer(
 		const errored = statuses.filter((s) => statusOf(s) === "errored");
 		const pending = statuses.filter((s) => !["completed", "errored"].includes(statusOf(s)));
 
+		// OSS-124: `graph_creation` comes after the vector index is written, so
+		// hydradb_query already finds the item; only its graph relations are
+		// still being built. Telling the caller to wait made agents poll for
+		// minutes before a query that would have worked.
+		const graphOnly = pending.filter((s) => statusOf(s) === "graph_creation");
+		const notSearchable = pending.length - graphOnly.length;
+
+		const pendingNote = [
+			notSearchable > 0
+				? `${notSearchable} still indexing — not yet searchable. Check again in a few seconds.`
+				: "",
+			graphOnly.length > 0
+				? `${graphOnly.length} in graph_creation — already searchable with ${TOOL_NAMES.QUERY}; ` +
+					`only the graph relations are still being built. Do not wait for these before you query.`
+				: "",
+		].filter(Boolean).join("\n");
+
 		const note =
 			pending.length > 0
-				? `\n\n${pending.length} still indexing — not yet searchable. Check again in a few seconds.`
+				? `\n\n${pendingNote}`
 				: errored.length > 0
 					? `\n\nAll sources have reached a terminal state; ${errored.length} reported errored. ` +
 						"Read each error above before acting: it may be an indexing failure or a failed status lookup."
 					: `\n\nAll sources have reached a terminal state.`;
 
-		return textResult(`Indexing status:\n${lines.join("\n")}${note}`);
+		// The two states a caller decides on, per id: can it query yet, and is
+		// the graph done. `errored` is neither.
+		return structuredResult(`Indexing status:\n${lines.join("\n")}${note}`, {
+			statuses: statuses.map((s) => ({
+				id: s.id ?? null,
+				status: s.indexingStatus ?? null,
+				searchable: ["graph_creation", "completed"].includes(statusOf(s)),
+				graph_complete: statusOf(s) === "completed",
+			})),
+		});
 	}
 
 	/**
@@ -3091,16 +3252,21 @@ export function createHydraDBServer(
 		// A confined connection may always use its default, so it belongs in the
 		// list. Otherwise the list is the API's, and a default it does not name
 		// is reported as missing rather than listed as if it existed.
-		if (confined && !databases.includes(defaultDatabase)) databases.unshift(defaultDatabase);
+		if (confined && defaultDatabase && !databases.includes(defaultDatabase)) databases.unshift(defaultDatabase);
 
 		const lines = databases.map(
 			(d) => `  - ${d}${d === defaultDatabase ? "  (default for this connection)" : ""}`,
 		);
 
-		const missingDefault = databases.includes(defaultDatabase)
-			? ""
-			: `\nThe default database for this connection, "${defaultDatabase}", is not among them: ` +
-				"it does not exist, or this key cannot reach it.";
+		// No default (a hosted connection without the X-HydraDB-Database header) is
+		// a normal state, not a missing database: say what to pass instead.
+		const missingDefault = !defaultDatabase
+			? "\nThis connection has no default database: pass `database` on every other tool, or " +
+				`create one with ${TOOL_NAMES.DATABASE_CREATE}.`
+			: databases.includes(defaultDatabase)
+				? ""
+				: `\nThe default database for this connection, "${defaultDatabase}", is not among them: ` +
+					"it does not exist, or this key cannot reach it.";
 
 		const note = confined
 			? "\nThis connection is confined to the database(s) above; any other name is refused. " +
@@ -3109,7 +3275,7 @@ export function createHydraDBServer(
 
 		return structuredResult(
 			`${databases.length} database(s):\n${lines.join("\n")}${note}`,
-			{ databases, default: defaultDatabase, confined },
+			{ databases, default: defaultDatabase || null, confined },
 		);
 	}
 
@@ -3191,7 +3357,7 @@ export function createHydraDBServer(
 		args: { database?: string },
 		signal?: AbortSignal,
 	): Promise<ToolResult> {
-		const database = args.database?.trim() || hydra.database;
+		const database = requireDatabase(args.database, hydra.database);
 		// Scoped like every other per-database tool. Both calls below go straight
 		// to the SDK, beneath the resource layer's own confinement check, so
 		// without this a database-confined grant could enumerate the collection
@@ -3258,7 +3424,11 @@ export function createHydraDBServer(
 
 		const size =
 			knowledgeRows != null || memoryRows != null
-				? ` Database-wide: ${knowledgeRows ?? "?"} knowledge row(s), ${memoryRows ?? "?"} memory row(s).`
+				// OSS-125: on its own line, so it does not read as the last
+				// collection's size, and named as chunks, not documents.
+				? `\nWhole database "${database}" (all collections together): ${knowledgeRows ?? "?"} knowledge row(s), ` +
+					`${memoryRows ?? "?"} memory row(s). A row is one stored chunk, not one document: ` +
+					`count documents with the \`total\` of ${TOOL_NAMES.LIST}.`
 				: "";
 
 		const guidance =
@@ -3310,7 +3480,7 @@ export function createHydraDBServer(
 			);
 		}
 
-		const database = args.database?.trim() || hydra.database;
+		const database = requireDatabase(args.database, hydra.database);
 
 		const res = await hydra.databases.deleteCollection(
 			{ database, collection },
@@ -3345,9 +3515,9 @@ export function createHydraDBServer(
 	 * scope(), so the same rule is applied here for every graph tool.
 	 */
 	function graphDatabase(override?: string): string {
-		const database = override?.trim() || graphConfig.database;
+		const database = requireDatabase(override, graphConfig.database);
 
-		if (database && database !== hydra.database) {
+		if (database !== hydra.database) {
 			assertDatabaseAllowed(database, hydra.allowedDatabases);
 		}
 
@@ -3489,10 +3659,32 @@ export function createHydraDBServer(
 
 		logger.debug(`${TOOL_NAMES.GRAPH_QUERY}: ${scope.database}/${scope.collection}`);
 
-		const rows = await hydra.graph.query(
-			{ ...scope, query: args.query, params: args.params },
-			{ signal },
-		);
+		let rows: Awaited<ReturnType<typeof hydra.graph.query>>;
+
+		try {
+			rows = await hydra.graph.query(
+				{ ...scope, query: args.query, params: args.params },
+				{ signal },
+			);
+		} catch (error) {
+			// ENG-5596: the API reports its time budget as a 400 that says "add
+			// LIMIT". For a bulk write that is the wrong fix: the batch is slow
+			// because each row scans the collection for its endpoints.
+			if (error instanceof HydraWrapperError && /execution time budget/i.test(error.message)) {
+				// The same error with advice added: status, body and headers stay, so
+				// failure analytics still classify it by its HTTP status.
+				throw new HydraWrapperError(
+					`${error.message} This is a server-side timeout, not a problem with the query text, and ` +
+						"nothing in this request was written. For a bulk write, LIMIT does not help: create the " +
+						"index once with `CREATE INDEX FOR (n:Label) ON (n.id)` for each label you MATCH on, then " +
+						"send smaller batches (about 500 rows).",
+					error.path,
+					{ status: error.status, body: error.body, headers: error.headers, cause: error },
+				);
+			}
+
+			throw error;
+		}
 
 		// A write with no RETURN legitimately yields zero rows. Reporting that as
 		// "no results" invites the caller to retry a write that already committed.
@@ -3506,22 +3698,36 @@ export function createHydraDBServer(
 				"0 rows. For a read that means nothing matched; for a write with no RETURN " +
 				"clause it is the expected result and the write has been applied — do not " +
 				"re-run it to check.",
-				{ database: scope.database, collection: scope.collection, rows: [], row_count: 0 },
+				{ database: scope.database, collection: scope.collection, rows: [], row_count: 0, rows_shown: 0, truncated: false },
 			);
 		}
 
 		const maxRows = args.max_rows ?? 100;
 		const rendered = renderRows(rows, { maxRows });
 
+		// Bounded the same way the prose is: structured output is a different
+		// encoding of the same answer, not a bypass of its limits. By size too
+		// (OSS-133): 100 rows of large properties are megabytes.
+		const structuredRows: typeof rows = [];
+		let structuredChars = 0;
+
+		for (const row of rows.slice(0, maxRows)) {
+			structuredChars += JSON.stringify(row).length;
+
+			if (structuredChars > GRAPH_STRUCTURED_ROWS_CHARS) break;
+
+			structuredRows.push(row);
+		}
+
 		return structuredResult(
 			`${rows.length} row(s) from ${scope.database}/${scope.collection}:\n\n${rendered}`,
 			{
 				database: scope.database,
 				collection: scope.collection,
-				// Bounded the same way the prose is: structured output is a different
-				// encoding of the same answer, not a bypass of its limits.
-				rows: rows.slice(0, maxRows),
+				rows: structuredRows,
 				row_count: rows.length,
+				rows_shown: structuredRows.length,
+				truncated: structuredRows.length < rows.length,
 			},
 		);
 	}
@@ -3820,7 +4026,7 @@ export function createHydraDBServer(
 		} catch (err) {
 			// A new error, not the caught one: some errors (ZodError) define
 			// `message` as a getter, and assigning to it throws over the real one.
-			throw new Error(hydra.redact(err instanceof Error ? err.message : String(err)));
+			throw new Error(restHintsToTools(hydra.redact(err instanceof Error ? err.message : String(err))));
 		}
 
 		if (!result.isError) return result;
@@ -3863,7 +4069,7 @@ export function createHydraDBServer(
 
 		const redacted: ToolResult = {
 			...result,
-			content: result.content.map((part) => ({ ...part, text: hydra.redact(part.text) })),
+			content: result.content.map((part) => ({ ...part, text: restHintsToTools(hydra.redact(part.text)) })),
 		};
 
 		if (result.structuredContent != null) {
@@ -4669,6 +4875,8 @@ export function createHydraDBServer(
 		has_more: z.boolean(),
 		next_cursor: z.number().nullable(),
 		next_args: z.record(z.unknown()).optional(),
+		/** The graph the page came from; null when `kind` was unset and the knowledge read answered. */
+		kind: z.enum(["memory", "knowledge"]).nullable(),
 	};
 
 	const inspectSchema = {
@@ -4894,6 +5102,8 @@ export function createHydraDBServer(
 		collection: z.string(),
 		rows: z.array(z.record(z.unknown())),
 		row_count: z.number(),
+		rows_shown: z.number(),
+		truncated: z.boolean(),
 	};
 
 	// The MCP spec defaults `destructiveHint` to TRUE for any non-readonly tool,
@@ -5472,7 +5682,12 @@ export function createHydraDBServer(
 			TOOL_NAMES.DATABASE_CREATE,
 			additiveWrite,
 			{
-				database: z.string().trim().min(1).describe(create.database),
+				// The API's rule (ValidateTenantName). Its own refusal is a bare
+				// "invalid database creation request", so the rule is checked here,
+				// where the message can name it (OSS-125).
+				database: z.string().trim().min(1).max(DATABASE_NAME_MAX_CHARS).regex(DATABASE_NAME_PATTERN, {
+					message: "Database names use only lowercase letters, digits, '-' and '_'.",
+				}).describe(create.database),
 				embeddings_dimension: z.number().int().min(1).optional().describe(create.embeddings_dimension),
 				database_metadata_schema: z.array(metadataFieldSchema).optional().describe(create.database_metadata_schema),
 			},
@@ -5486,7 +5701,7 @@ export function createHydraDBServer(
 				return structuredResult(
 					`Database "${result.database}" creation was ${result.status}. Provisioning is asynchronous; ` +
 						`poll ${TOOL_NAMES.DATABASE_READINESS} until it is ready for ingestion.`,
-					{ database: result.database, status: result.status, message: result.message ?? null },
+					{ database: result.database, status: result.status, message: result.message == null ? null : restHintsToTools(result.message) },
 				);
 			},
 		);
@@ -5531,8 +5746,12 @@ export function createHydraDBServer(
 			const knowledgeText = knowledgeRows == null ? "knowledge row count is unknown" : `${knowledgeRows} knowledge row(s)`;
 			const memoryText = memoryRows == null ? "memory row count is unknown" : `${memoryRows} memory row(s)`;
 
+			// OSS-125: a row is a chunk. One long document is many rows, so a
+			// caller reading this as a document count answered 23 for 2.
 			return structuredResult(
-				`Database "${result.database}" reports ${knowledgeText}; ${memoryText}.`,
+				`Database "${result.database}" reports ${knowledgeText}; ${memoryText}, across all its collections. ` +
+					`A row is one stored chunk, not one document or memory: one long document is many rows. ` +
+					`To count documents or memories, use the \`total\` of ${TOOL_NAMES.LIST}.`,
 				{ database: result.database, knowledge_rows: knowledgeRows, memory_rows: memoryRows },
 			);
 		});
@@ -5723,7 +5942,24 @@ export function createHydraDBServer(
 				provider: z.string().trim().min(1).optional().describe(list.provider),
 				include_health: z.boolean().optional().describe(list.include_health),
 			},
-			(input, signal) => connectorTools.list({ provider: input.provider, includeHealth: input.include_health }, { signal }),
+			async (input, signal) => {
+				const listed = await connectorTools.list({ provider: input.provider, includeHealth: input.include_health }, { signal });
+
+				const found = Array.isArray(listed.data?.connectors) && listed.data.connectors.length > 0;
+
+				// A connector made since tools/list hid the family: tell a stateful client to list again.
+				if (connectorToolsHidden && found) {
+					connectorToolsHidden = false;
+					server.sendToolListChanged();
+				}
+
+				// A per-request server cannot know what the client listed earlier, nor notify it.
+				if (found && options.toolListUpdates === false && connectorConfig.listing === "auto") {
+					return { ...listed, text: `${listed.text}\n\n${CONNECTOR_TOOLS_RELIST_HINT}` };
+				}
+
+				return listed;
+			},
 		);
 
 		connectorTool(TOOL_NAMES.CONNECTOR_INSPECT, readOnly, byConnector, (input, signal) => connectorTools.inspect(input.connector_id, { signal }));
@@ -6017,6 +6253,32 @@ export function createHydraDBServer(
 		destructive,
 	);
 	}
+
+	// --- tools/list (OSS-122) ---
+	//
+	// The default listing leaves out the connector tools that act on an existing
+	// connector while this connection can see none. They stay registered and callable.
+	installToolListFilter(server, {
+		hidden: async (signal) => {
+			connectorToolsHidden = false;
+
+			if (!connectorConfig.enabled || connectorConfig.listing !== "auto") return new Set();
+
+			const probe = new AbortController();
+			const stop = () => probe.abort(signal.reason);
+			const timer = setTimeout(() => probe.abort(new Error("connector probe timed out")), CONNECTOR_PROBE_MS);
+			signal.addEventListener("abort", stop, { once: true });
+
+			try {
+				connectorToolsHidden = !(await connectorTools.hasVisibleConnector({ signal: probe.signal }));
+			} finally {
+				clearTimeout(timer);
+				signal.removeEventListener("abort", stop);
+			}
+
+			return new Set(connectorToolsHidden ? CONNECTOR_MANAGEMENT_TOOL_NAMES : []);
+		},
+	});
 
 	return server.server;
 }

@@ -22,6 +22,8 @@ let port: number;
 const allowedHosts = buildAllowedHosts(0, ["mcp.hydradb.com"]);
 
 before(async () => {
+	// The default tools/list counts the org's connectors through the real API; a unit test must not.
+	process.env.HYDRADB_MCP_CONNECTOR_TOOLS = "1";
 	const app = createHttpApp({
 		port: 0,
 		bindAddress: "127.0.0.1",
@@ -287,34 +289,42 @@ test("POST /mcp without credentials is 401 with a WWW-Authenticate header", asyn
 	assert.match(JSON.parse(res.body).error.message, /Authorization/);
 });
 
-test("POST / authenticated but with no database is 400", async () => {
+test("POST / authenticated but with no database still serves the tools (OSS-123)", async () => {
 	const res = await request(
 		"POST",
 		"/",
 		{
 			host: `127.0.0.1:${port}`,
 			"content-type": "application/json",
+			accept: "application/json, text/event-stream",
 			authorization: "Bearer some-key",
 		},
 		JSON.stringify({ jsonrpc: "2.0", method: "tools/list", id: 1 }),
 	);
-	assert.equal(res.status, 400);
-	assert.match(JSON.parse(res.body).error.message, /X-HydraDB-Database/);
+
+	assert.equal(res.status, 200, res.body);
+	const names = JSON.parse(res.body).result.tools.map((tool: { name: string }) => tool.name);
+	assert.ok(names.includes("hydradb_databases"));
+	assert.ok(names.includes("hydradb_database_create"));
 });
 
-test("POST /mcp authenticated but with no database is 400", async () => {
+test("POST /mcp authenticated but with no database still serves the tools (OSS-123)", async () => {
 	const res = await request(
 		"POST",
 		"/mcp",
 		{
 			host: `127.0.0.1:${port}`,
 			"content-type": "application/json",
+			accept: "application/json, text/event-stream",
 			authorization: "Bearer some-key",
 		},
 		JSON.stringify({ jsonrpc: "2.0", method: "tools/list", id: 1 }),
 	);
-	assert.equal(res.status, 400);
-	assert.match(JSON.parse(res.body).error.message, /X-HydraDB-Database/);
+
+	assert.equal(res.status, 200, res.body);
+	const names = JSON.parse(res.body).result.tools.map((tool: { name: string }) => tool.name);
+	assert.ok(names.includes("hydradb_databases"));
+	assert.ok(names.includes("hydradb_database_create"));
 });
 
 test("a malformed JSON body is refused with a JSON-RPC 400, not HTML", async () => {
