@@ -2326,12 +2326,12 @@ export function createHydraDBServer(
 
 		const limit = args.limit ?? RELATIONS_DEFAULT_LIMIT;
 
-		const read = async (kind: "memory" | "knowledge" | undefined) => toRelationList(
+		const read = async (kind: "memory" | "knowledge" | undefined, pageLimit: number) => toRelationList(
 			await hydra.context.relations(
 				{
 					id: args.id,
 					kind,
-					limit,
+					limit: pageLimit,
 					cursor: args.cursor,
 					acl: args.acl,
 					database: args.database,
@@ -2341,7 +2341,23 @@ export function createHydraDBServer(
 			),
 		);
 
-		let res = await read(args.kind);
+		// OSS-120: the API keeps relations that share one timestamp on one page.
+		// When such a group runs past what it read, the API returns the page
+		// truncated with no cursor, and the rest of the graph cannot be reached.
+		// A larger limit reads past the group and gets a cursor, so ask again.
+		const readPage = async (kind: "memory" | "knowledge" | undefined) => {
+			let pageLimit = limit;
+			let page = await read(kind, pageLimit);
+
+			while (page.is_truncated && page.next_cursor == null && page.relations.length >= pageLimit && pageLimit < RELATIONS_MAX_LIMIT) {
+				pageLimit = Math.min(pageLimit * 4, RELATIONS_MAX_LIMIT);
+				page = await read(kind, pageLimit);
+			}
+
+			return page;
+		};
+
+		let res = await readPage(args.kind);
 
 		// OSS-121: unset reads the knowledge graph, but an id from hydradb_query
 		// or hydradb_list is often a memory. Look there before saying "none".
@@ -2351,8 +2367,10 @@ export function createHydraDBServer(
 		const fallBack = args.kind == null && args.id != null && args.cursor == null;
 		let foundIn: "memory" | undefined;
 
-		if (fallBack && res.relations.length === 0) {
-			const memory = await read("memory");
+		// OSS-120: an empty page that is truncated is not "none": the knowledge
+		// graph has more, so do not replace it with the memory graph.
+		if (fallBack && res.relations.length === 0 && !res.is_truncated) {
+			const memory = await readPage("memory");
 
 			if (memory.relations.length > 0) {
 				res = memory;
@@ -2374,9 +2392,10 @@ export function createHydraDBServer(
 					? `\nThis is the knowledge graph only. Memories have their own graph: pass kind: "memory" to read it.`
 					: "";
 
-		// The server pages by timestamp: a truncated page always carries the
+		// The server pages by timestamp: a truncated page normally carries the
 		// cursor that continues it. Truncated without one cannot be continued,
-		// and saying "more exist" with no way to reach them is still the truth.
+		// but more relations still exist, so `has_more` says so (as the text
+		// does) and only `next_cursor` is null.
 		const hasMoreRelations = res.is_truncated && res.next_cursor != null;
 
 		const relations = res.relations.map((r) => ({
@@ -2397,14 +2416,20 @@ export function createHydraDBServer(
 			shown: relations.length,
 			structural_link_count: res.structural_count,
 			structural_truncated: res.structural_truncated,
-			has_more: hasMoreRelations,
+			has_more: res.is_truncated,
 			next_cursor: hasMoreRelations ? res.next_cursor : null,
 			// `kind` is the graph this page came from; `undefined` keeps an unset one unset.
 			next_args: hasMoreRelations ? { ...args, kind: readKind, limit, cursor: res.next_cursor } : undefined,
 		};
 
+		// The way on from a truncated page: its cursor, or why there is none.
+		const continuation = hasMoreRelations
+			? `More relations exist: pass cursor=${res.next_cursor}${foundIn != null ? ' with kind: "memory"' : ""} for the next page.`
+			: `More relations exist, but the server returned no cursor to continue; raise \`limit\` or pass an \`id\` to narrow.`;
+
 		if (relations.length === 0) {
-			// Name the graphs actually read, and how to read the other one.
+			// An empty page can still be truncated; then it is not the end.
+			// Otherwise name the graphs actually read, and how to read the other one.
 			const looked = fallBack
 				? " in the knowledge graph or the memory graph"
 				: args.kind == null
@@ -2414,9 +2439,11 @@ export function createHydraDBServer(
 						: ' in the memory graph (the knowledge graph was not read: pass kind: "knowledge" for it)';
 
 			return structuredResult(
-				args.cursor != null
-					? `No more relations for ${subject}.`
-					: `No graph relations for ${subject}${looked}${args.id != null ? " — the item may not exist here, may have no extracted relations yet, or may still be indexing" : ""}.\n${scopeText(resolvedScope)}`,
+				res.is_truncated
+					? `No relations on this page for ${subject}. ${continuation}`
+					: args.cursor != null
+						? `No more relations for ${subject}.`
+						: `No graph relations for ${subject}${looked}${args.id != null ? " — the item may not exist here, may have no extracted relations yet, or may still be indexing" : ""}.\n${scopeText(resolvedScope)}`,
 				structured,
 			);
 		}
@@ -2429,11 +2456,13 @@ export function createHydraDBServer(
 				(r.evidence ? `\n   “${r.evidence}”` : ""),
 		);
 
-		const tail = hasMoreRelations
-			? `More relations exist: pass cursor=${res.next_cursor}${foundIn != null ? ' with kind: "memory"' : ""} for the next page.`
-			: res.is_truncated
-				? `More relations exist, but the server returned no cursor to continue; raise \`limit\` or pass an \`id\` to narrow.`
-				: "That is all of them.";
+		// A page holds every relation that shares its oldest timestamp, so it
+		// can be longer than `limit`.
+		const tied = relations.length > limit
+			? `This page has more than limit=${limit} relations: relations with the same timestamp are always on the same page. `
+			: "";
+
+		const tail = tied + (res.is_truncated ? continuation : "That is all of them.");
 
 		return structuredResult(
 			`${relations.length} relation${relations.length === 1 ? "" : "s"} for ${subject}:\n${scopeText(resolvedScope)}${graphNote}\n\n` +

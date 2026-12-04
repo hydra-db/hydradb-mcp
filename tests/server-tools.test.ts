@@ -6273,13 +6273,62 @@ test("hydradb_relations pages with the server's cursor", async () => {
 });
 
 test("hydradb_relations does not offer a next page it cannot reach", async () => {
-	const { text, structured } = await relationsCall(
+	const { text, structured, calls } = await relationsCall(
 		{ id: "doc-1" },
 		{ relations: [triplet("Ada", "works_at", "Acme")], isTruncated: true },
 	);
 
 	assert.match(text, /server returned no cursor/);
-	assert.equal(structured.has_more, false);
+	// OSS-120: more exist, as the text says; only the cursor is missing.
+	assert.equal(structured.has_more, true);
+	assert.equal(structured.next_cursor, null);
+	assert.equal(structured.next_args, undefined);
+	assert.equal(calls.filter((c) => c.method === "relations").length, 1, "a short page is not retried");
+});
+
+// OSS-120: the API keeps relations that share one timestamp on one page; when
+// that group runs past its read it returns the page truncated with no cursor.
+test("hydradb_relations asks again with a larger limit when a full page has no cursor", async () => {
+	// The shape measured on prod: limit 3 gave 8 tied relations and no cursor.
+	const tied = (n: number) => Array.from({ length: n }, (_, i) => triplet(`P${i}`, "works_at", "Acme"));
+	const limits: unknown[] = [];
+
+	const { text, structured, calls } = await relationsCall({ limit: 3 }, (args: { limit: number }) => {
+		limits.push(args.limit);
+
+		const page = args.limit < 48
+			? { relations: tied(args.limit + 5), isTruncated: true }
+			: { relations: tied(41), isTruncated: true, nextCursor: 1796335294.5 };
+
+		return Promise.resolve({ data: page, success: true });
+	});
+
+	assert.deepEqual(limits, [3, 12, 48]);
+	assert.equal(calls.filter((c) => c.method === "relations").length, 3);
+	assert.equal(structured.shown, 41);
+	assert.equal(structured.has_more, true);
+	assert.equal(structured.next_cursor, 1796335294.5);
+	assert.deepEqual(structured.next_args, { limit: 3, cursor: 1796335294.5 });
+	assert.match(text, /more than limit=3 relations: relations with the same timestamp are always on the same page/);
+	assert.match(text, /pass cursor=1796335294.5/);
+});
+
+test("hydradb_relations stops asking again at the largest limit", async () => {
+	const limits: unknown[] = [];
+
+	const { text, structured } = await relationsCall({ limit: 150 }, (args: { limit: number }) => {
+		limits.push(args.limit);
+
+		const relations = Array.from({ length: args.limit }, (_, i) => triplet(`P${i}`, "works_at", "Acme"));
+
+		return Promise.resolve({ data: { relations, isTruncated: true }, success: true });
+	});
+
+	assert.deepEqual(limits, [150, 200]);
+	assert.equal(structured.shown, 200);
+	assert.equal(structured.has_more, true);
+	assert.equal(structured.next_cursor, null);
+	assert.match(text, /server returned no cursor/);
 });
 
 test("hydradb_relations says when an item has no relations", async () => {
@@ -6306,6 +6355,45 @@ test("hydradb_relations accepts a real empty page that sends only the truncation
 
 	assert.equal(isError, false);
 	assert.match(text, /No graph relations for doc-1/);
+});
+
+test("hydradb_relations does not call an empty truncated page the end", async () => {
+	const noCursor = await relationsCall({ cursor: 1767225600.25 }, { relations: [], isTruncated: true });
+
+	assert.equal(noCursor.isError, false);
+	assert.equal(noCursor.structured.has_more, true);
+	assert.equal(noCursor.structured.next_cursor, null);
+	assert.doesNotMatch(noCursor.text, /No more relations/);
+	assert.match(noCursor.text, /server returned no cursor/);
+
+	const withCursor = await relationsCall({ cursor: 1767225600.25 }, { relations: [], isTruncated: true, nextCursor: 1767225500.5 });
+
+	assert.equal(withCursor.structured.has_more, true);
+	assert.doesNotMatch(withCursor.text, /No more relations/);
+	assert.match(withCursor.text, /pass cursor=1767225500.5/);
+});
+
+// OSS-120 + OSS-121: an empty truncated knowledge page is not "none", so the
+// memory-graph fallback must not replace it.
+test("hydradb_relations does not fall back to memory from an empty truncated knowledge page", async () => {
+	const kinds: unknown[] = [];
+
+	const { text, structured } = await relationsCall({ id: "doc-1" }, (args: { kind?: string }) => {
+		kinds.push(args.kind);
+
+		const page = args.kind === "memory"
+			? { relations: [triplet("Mem", "likes", "Tea")], isTruncated: false }
+			: { relations: [], isTruncated: true, nextCursor: 1767225500.5 };
+
+		return Promise.resolve({ data: page, success: true });
+	});
+
+	assert.deepEqual(kinds, [undefined]);
+	assert.equal(structured.kind, null);
+	assert.equal(structured.has_more, true);
+	assert.equal(structured.next_cursor, 1767225500.5);
+	assert.doesNotMatch(text, /memory-graph relations/);
+	assert.match(text, /No relations on this page for doc-1\. More relations exist: pass cursor=1767225500.5 for the next page/);
 });
 
 test("hydradb_relations refuses a blank id instead of reading the whole collection", async () => {
