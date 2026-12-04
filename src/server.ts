@@ -2335,11 +2335,19 @@ export function createHydraDBServer(
 			next_args: hasMoreRelations ? { ...args, limit, cursor: res.next_cursor } : undefined,
 		};
 
+		// The way on from a truncated page: its cursor, or why there is none.
+		const continuation = hasMoreRelations
+			? `More relations exist: pass cursor=${res.next_cursor} for the next page.`
+			: `More relations exist, but the server returned no cursor to continue; raise \`limit\` or pass an \`id\` to narrow.`;
+
 		if (relations.length === 0) {
+			// An empty page can still be truncated; then it is not the end.
 			return structuredResult(
-				args.cursor != null
-					? `No more relations for ${subject}.`
-					: `No graph relations for ${subject}${args.id != null ? " — the item may not exist here, may have no extracted relations yet, or may still be indexing" : ""}.\n${scopeText(resolvedScope)}`,
+				res.is_truncated
+					? `No relations on this page for ${subject}. ${continuation}`
+					: args.cursor != null
+						? `No more relations for ${subject}.`
+						: `No graph relations for ${subject}${args.id != null ? " — the item may not exist here, may have no extracted relations yet, or may still be indexing" : ""}.\n${scopeText(resolvedScope)}`,
 				structured,
 			);
 		}
@@ -2358,11 +2366,7 @@ export function createHydraDBServer(
 			? `This page has more than limit=${limit} relations: relations with the same timestamp are always on the same page. `
 			: "";
 
-		const tail = tied + (hasMoreRelations
-			? `More relations exist: pass cursor=${res.next_cursor} for the next page.`
-			: res.is_truncated
-				? `More relations exist, but the server returned no cursor to continue; raise \`limit\` or pass an \`id\` to narrow.`
-				: "That is all of them.");
+		const tail = tied + (res.is_truncated ? continuation : "That is all of them.");
 
 		return structuredResult(
 			`${relations.length} relation${relations.length === 1 ? "" : "s"} for ${subject}:\n${scopeText(resolvedScope)}\n\n` +

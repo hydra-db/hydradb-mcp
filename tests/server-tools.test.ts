@@ -6355,6 +6355,22 @@ test("hydradb_relations accepts a real empty page that sends only the truncation
 	assert.match(text, /No graph relations for doc-1/);
 });
 
+test("hydradb_relations does not call an empty truncated page the end", async () => {
+	const noCursor = await relationsCall({ cursor: 1767225600.25 }, { relations: [], isTruncated: true });
+
+	assert.equal(noCursor.isError, false);
+	assert.equal(noCursor.structured.has_more, true);
+	assert.equal(noCursor.structured.next_cursor, null);
+	assert.doesNotMatch(noCursor.text, /No more relations/);
+	assert.match(noCursor.text, /server returned no cursor/);
+
+	const withCursor = await relationsCall({ cursor: 1767225600.25 }, { relations: [], isTruncated: true, nextCursor: 1767225500.5 });
+
+	assert.equal(withCursor.structured.has_more, true);
+	assert.doesNotMatch(withCursor.text, /No more relations/);
+	assert.match(withCursor.text, /pass cursor=1767225500.5/);
+});
+
 test("hydradb_relations refuses a blank id instead of reading the whole collection", async () => {
 	const { isError, calls } = await relationsCall({ id: "   " });
 
