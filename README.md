@@ -27,7 +27,7 @@ Upgrading from 1.9.x or older? See [Upgrading from 1.9.x or older](#upgrading-fr
 | `hydradb_database_create` | Create a database with an optional metadata schema and embedding dimension |
 | `hydradb_database_delete` | Delete a database irreversibly |
 | `hydradb_database_readiness` | Check whether database provisioning finished |
-| `hydradb_database_stats` | Read database-wide knowledge and memory row counts |
+| `hydradb_database_stats` | Read database-wide knowledge and memory row counts (a row is a chunk, not a document) |
 | `hydradb_database_schema_inspect` | Read the metadata fields declared for a database |
 | `hydradb_database_schema_update` | Add fields to a database metadata schema (additive only) |
 | `hydradb_list_collections` | List collections inside a database |
@@ -62,7 +62,13 @@ The names follow the connector section of `CONTRACT.md`: noun first, verb last, 
 words the CLI (`hydradb connector resource add`) and the plugin
 (`/hydradb:connector-resource-add`) use.
 
-Connector tools are on by default. Set `HYDRADB_MCP_CONNECTOR_TOOLS=0` to
+Connector tools are on by default. While the org has no connector, `tools/list`
+shows only the four that start one (`hydradb_connector_provider_list`,
+`hydradb_connector_provider_inspect`, `hydradb_connector_list` and
+`hydradb_connector_connect`); the other 13 act on an existing connector, so they
+are left out to keep the tool list small. They stay callable, and a stdio client
+is told to list the tools again when `hydradb_connector_list` finds a new
+connector. Set `HYDRADB_MCP_CONNECTOR_TOOLS=1` to always list all 17, or `0` to
 withhold the whole family. A confined OAuth connection sees only connectors
 assigned to an allowed database and collection. Connectors with no destination stay
 hidden, and every by-ID read checks the connector before reading status,
@@ -126,7 +132,8 @@ Writes:
 - Updates on matched items: `MATCH (n:Person {id: 1}) SET n.age = 31`, `REMOVE n.age`, `SET n:Engineer`, or on an edge `MATCH (:Person {id: 1})-[r:KNOWS]->(:Person {id: 2}) SET r.since = 2021`.
 - Deletes: `MATCH (n:Person {id: 3}) DETACH DELETE n`, many nodes with `UNWIND $rows AS row MATCH (n {id: row.id}) DETACH DELETE n`, one edge with `MATCH (:Person {id: 1})-[r:KNOWS]->(:Person {id: 2}) DELETE r`, many with `UNWIND $edges AS e MATCH (a {id: e.src})-[r:KNOWS]->(b {id: e.dst}) DELETE r`. Always `DETACH DELETE` a node.
 - Never write an edge together with its nodes, as in `CREATE (:Person {id: 1})-[:KNOWS]->(:Person {id: 2})`, `MERGE (a:Person {id: 1})-[:KNOWS]->(b:Person {id: 2})` or `UNWIND $edges AS e CREATE (a {id: e.src})-[:KNOWS]->(b {id: e.dst})`: one engine links the existing nodes, the other creates new nodes with the same `id`.
-- Fail with a 400 on the newer engine: a node without an integer `id`, a label in a batch `MERGE` pattern, `MERGE` of a lone node, `CREATE ... RETURN ...`, several patterns in one `CREATE`, a `MATCH` then `CREATE` or `MERGE` outside an `UNWIND`, `SET n = $map`, `SET n += ...`, `FOREACH`, writes inside `CALL { ... }`, and `UNWIND` of plain values in a write (send row maps). Do not send index or constraint statements: HydraDB does not need them.
+- Fail with a 400 on the newer engine: a node without an integer `id`, a label in a batch `MERGE` pattern, `MERGE` of a lone node, `CREATE ... RETURN ...`, several patterns in one `CREATE`, a `MATCH` then `CREATE` or `MERGE` outside an `UNWIND`, `SET n = $map`, `SET n += ...`, `FOREACH`, writes inside `CALL { ... }`, and `UNWIND` of plain values in a write (send row maps). Constraints and `FULLTEXT` or `VECTOR` indexes are refused on the newer engine.
+- **Index the key before a bulk load:** send `CREATE INDEX FOR (n:Person) ON (n.id)` once per label. Both engines accept it (the newer one indexes every property itself and treats it as a no-op); a second run answers "already indexed", which is harmless. On the older engine, which most collections use today, each edge row without this index scans the whole collection: near 30,000 nodes a 2000-edge batch hits the 30 s write limit and writes nothing. With the index the same batch takes well under a second. The node shape has no label in its `MERGE`, so it cannot use the index: keep node batches near 500 rows.
 
 Reads:
 
@@ -141,7 +148,7 @@ Do not use `EXPLAIN` or `PROFILE`: the newer engine refuses them, and the older 
 
 A collection leaves the listing when its drop succeeds. A very large collection can need a retry: the call returns an error, and the next call resumes the drop. The storage is retained. Do not write to a collection while it is being dropped: a write that lands during the drop can survive it.
 
-Collections auto-create on first write, so there is no create-collection call. Requests are capped at 256 KiB (enforced locally, before upload) and large result sets are truncated server-side — paginate with `ORDER BY ... SKIP $offset LIMIT $limit`.
+Collections auto-create on first write, so there is no create-collection call. Requests are capped at 256 KiB (enforced locally, before upload). HydraDB does not cap results: it returns every row a query produces. The tool shows at most `max_rows` rows (default 100) and stops reading a response larger than 16 MB, so bound big reads in the Cypher with `LIMIT`, and page with `ORDER BY ... SKIP $offset LIMIT $limit`.
 
 To turn the graph tools off entirely:
 
@@ -563,7 +570,7 @@ and macOS, see [Troubleshooting](#troubleshooting) if the client cannot find
 | `HYDRADB_GRAPH_DATABASE` | Default graph database for the Cypher tools | `HYDRADB_DATABASE` |
 | `HYDRADB_GRAPH_COLLECTION` | Default graph collection | `default` |
 | `HYDRADB_MCP_GRAPH_TOOLS` | Register the graph tools (`0` withholds them) | *on* |
-| `HYDRADB_MCP_CONNECTOR_TOOLS` | Register the connector tools (`0` withholds them) | *on* |
+| `HYDRADB_MCP_CONNECTOR_TOOLS` | Connector tools: `auto` lists the 13 management tools only when the org has a connector; `1` always lists all 17; `0` withholds them | `auto` |
 | `HYDRADB_OAUTH_ISSUER` | Dashboard origin for connector completion links. In the HTTP server it is also one of the three [OAuth](#sign-in-with-hydradb-oauth) settings: OAuth turns on when all three are set, and the server warns at startup (OAuth stays off) when the other two are missing | `https://app.hydradb.com` for connector links |
 | `HYDRADB_MCP_DATABASE_TOOLS` | Register the database management tools (`0` withholds them) | *on* |
 | `HYDRADB_TELEMETRY` | `1` turns on [tool-call analytics](#telemetry) on stdio (it also needs `POSTHOG_PROJECT_TOKEN`); `0` turns them off everywhere | *off* on stdio |
@@ -782,16 +789,22 @@ number of independent users. The headers a request may send:
 | Header | Maps to | Required |
 | --- | --- | --- |
 | `Authorization: Bearer <key>` | Hydra DB API key (`X-HydraDB-Api-Key` also accepted) | Yes\* |
-| `X-HydraDB-Database` | Default database (tenant scope) | Yes\* |
+| `X-HydraDB-Database` | Default database (tenant scope). Without it, each tool call names a `database` | No |
 | `X-HydraDB-Collection` | Default collection (sub-tenant); unset means the workspace's own collection | No |
 | `X-HydraDB-Graph-Database` | Default graph database for the Cypher tools; defaults to the request's database | No |
 | `X-HydraDB-Graph-Collection` | Default graph collection; defaults to `default` | No |
 
 \* Unless the server was started with `HYDRADB_API_KEY` / `HYDRADB_DATABASE` in
 its environment (single-tenant self-host, below), in which case a request may
-omit them and fall back to the server's own credentials. A request that supplies
-neither a header nor a server-side default is refused: `401` with no key, `400`
-with a key but no database.
+omit them and fall back to the server's own credentials. A request with no key
+and no server-side key is refused with `401`.
+
+A connection with a key but no database works: `hydradb_databases`,
+`hydradb_database_create` and the connector tools need no database, so a new
+user can find or make one first. A tool that needs a database and gets no
+`database` argument fails with an error that says to call `hydradb_databases` or
+`hydradb_database_create` and then pass `database`. The key alone decides which
+org's databases a call can reach; the header only picks a default.
 
 Every tool additionally accepts optional `database` and `collection` parameters
 directly in its arguments (e.g. `hydradb_query` with `{"query": "...", "database": "tenant_b"}`),

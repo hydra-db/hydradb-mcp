@@ -490,6 +490,7 @@ export function createHttpApp(config: HttpServerConfig, telemetry?: Telemetry): 
 
 			const server = createHydraDBServer(hydra, creds.graph, {
 				cancelScope: scope,
+				toolListUpdates: false,
 				onToolCall: telemetry ? (call) => telemetry.captureToolCall(call, creds.apiKey, connection) : undefined,
 			});
 

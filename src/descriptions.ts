@@ -37,15 +37,9 @@ const PARAM = {
 		"hydradb_list. Turns a search into 'search inside these documents'. This is a " +
 		"hard filter: if none of them match, the result is empty rather than widened.",
 	query_titles:
-		"Restrict the search to documents whose COMPLETE title exactly matches any value, " +
-		"ignoring case. Use this when you know document names but not their source IDs. " +
-		"The titles are resolved to source IDs first, then the normal semantic or keyword " +
-		"query runs inside those sources. Repeat values in the array for several titles; " +
-		"punctuation such as commas is part of the title. With source_ids, both filters " +
-		"must match. No title match returns an empty result rather than widening. " +
-		"hydradb_ingest stores text under its title plus \".md\" (\"Plan\" becomes " +
-		"\"Plan.md\"), so each title is searched as given and with \".md\" added. " +
-		"Pass the title used when saving, or the exact title a listing shows.",
+		"Restrict the search to documents whose COMPLETE title matches one of these, ignoring case " +
+		"(text ingested as \"Plan\" is stored as \"Plan.md\"; both forms match). With source_ids, both " +
+		"must match. No match returns an empty result rather than widening.",
 	metadata_filters:
 		"Exact-match filters over stored metadata, as {key: value}. Exact match only — " +
 		"no ranges, no partial matches, no dates-since. Only useful for keys you know " +
@@ -55,21 +49,12 @@ const PARAM = {
 		"Each one multiplies the response size, so use 1-2 only when snippets are " +
 		"arriving mid-sentence; prefer hydradb_inspect when you want a whole source.",
 	recency_bias:
-		"How much to favour recently-updated sources when ranking, 0 to 1 " +
-		"(default: 0, no recency preference). Raise it for 'where does this stand " +
-		"now' questions, where an older source can answer the words of the query " +
-		"perfectly and still be superseded — 0.8-0.9 puts the current version on " +
-		"top. Leave it at 0 when the age of a source says nothing about whether it " +
-		"is the right one. This re-RANKS; it never excludes older sources, so " +
-		"check the dates in the results rather than assuming the top hit is current.",
+		"Favour recently updated sources, 0 to 1 (default 0). Use 0.8-0.9 for 'where does this " +
+		"stand now' questions. It re-ranks and never excludes, so still check the dates.",
 	query_apps:
-		"Search connector-ingested sources with app awareness. ON unless you pass " +
-		"false: Hydra DB applies it whenever this is omitted. It matches exact IDs " +
-		"(a ticket key such as REV-2933) and actors, reconstructs threads, and pulls " +
-		"in linked, parent and child items that plain text matching misses — a Jira " +
-		"comment is unhelpful without its issue, and a Slack reply without its " +
-		"thread. Pass false only for corpora you uploaded directly, to save a little " +
-		"latency.",
+		"App-aware search over connector content (default on): matches ticket keys and actors " +
+		"and pulls in threads and linked, parent and child items. Pass false only for corpora you " +
+		"uploaded directly.",
 	collections:
 		"Search SEVERAL collections at once, as a list of names. Use it when the " +
 		"answer could live in more than one and you do not know which — otherwise " +
@@ -103,14 +88,9 @@ const PARAM = {
 		"follow-up calls; 'markdown' returns Hydra DB's own Markdown rendering of the " +
 		"results as-is, without per-chunk ids.",
 	operator:
-		"Switches this query to KEYWORD retrieval (query_by=text) and says how to " +
-		"combine the terms: 'or' matches any, 'and' requires all, 'phrase' matches the " +
-		"words together in order. Hydra DB accepts an operator only on keyword " +
-		"retrieval, so setting it turns OFF the hybrid semantic search this tool " +
-		"otherwise runs — the query stops matching paraphrases and matches the literal " +
-		"words. Leave it unset for normal searches; set it only when the exact string " +
-		"is the point, such as an error message, a config key, or an identifier. " +
-		"Unset is not 'or': unset is semantic search.",
+		"Switches to KEYWORD retrieval and sets how terms combine: 'or' (any), 'and' (all), " +
+		"'phrase' (in order). This turns OFF semantic search, so set it only when the exact " +
+		"string is the point (an error message, a config key). Unset is semantic search, not 'or'.",
 	expiry_seconds:
 		"How long the download link stays valid, in seconds. Only meaningful with " +
 		"mode 'url' or 'both'; ignored otherwise.",
@@ -127,9 +107,9 @@ const PARAM = {
 	ingest_kind:
 		"What to write: 'memory' for a personal fact, preference or conversation " +
 		"(default), or 'knowledge' to store a document as a searchable source. A `file` " +
-		"is always knowledge. Memory-only options (turns, infer, is_markdown, user_name, " +
-		"and source_id except with `file`) do not apply to knowledge and are rejected " +
-		"rather than ignored.",
+		"is always knowledge. The memory-only options `turns`, `is_markdown`, `user_name`, " +
+		"`observation_date` and `custom_instructions` are rejected with knowledge rather " +
+		"than ignored. `source_id`, `title` and `metadata` work with both kinds.",
 	title:
 		"A short, specific label — always set it. This is the ONLY label shown next to " +
 		"this entry in later hydradb_query results, so 'Deployment rollback policy' is " +
@@ -202,8 +182,10 @@ const PARAM = {
 		"store text verbatim with no interpretation (a config snippet, an exact error " +
 		"string, a code block).",
 	is_markdown:
-		"Set true when `text` contains markdown (headings, lists, code fences) so Hydra DB " +
-		"chunks on structure instead of splitting mid-section. Default false.",
+		"Memory only: set true when a memory's `text` contains markdown (headings, lists, " +
+		"code fences) so Hydra DB chunks on structure instead of splitting mid-section. " +
+		"Default false. It is rejected with kind \"knowledge\": send a markdown document " +
+		"as knowledge `text` without it.",
 	turns: "Array of conversation turns, each with a 'user' and 'assistant' field",
 	user_name:
 		"What to call the user in the stored conversation (default: 'User'). Set it when " +
@@ -217,33 +199,21 @@ const PARAM = {
 	source_ids:
 		"Optional array of specific source IDs to filter by. If omitted, lists all sources.",
 	list_external_id:
-		"Look up a source by the id it has in its ORIGINATING system — a Confluence page id, " +
-		"a Jira issue key, a Google Drive file id, or a GitHub owner/repo:path — rather than Hydra DB's own " +
-		"source id. Use this when a user gives you a link or a provider id (e.g. a Confluence " +
-		"URL ending in /pages/123456/...) and you need the one exact source it maps to. " +
-		"Only valid with kind: knowledge. Exact match, case-sensitive. Pair with `provider` " +
-		"when known; multiple sites or copies may still match, so inspect the returned candidates. " +
-		"This resolves the Hydra DB source ids you then " +
-		"pass to hydradb_inspect (to read it) or to hydradb_query `source_ids` (to search inside it).",
+		"Exact, case-sensitive id from the ORIGINATING system (Confluence page id, Jira key, " +
+		"Drive file id, GitHub owner/repo:path), not a Hydra DB id. kind knowledge only. See " +
+		"DIRECT LOOKUP in this tool's description.",
 	list_parent_external_id:
-		"List indexed DIRECT children of this originating-system parent id (not a Hydra DB source id). " +
-		"Requires kind: knowledge, provider and connector_id to identify the originating site/account. Exact stored app_parent_id match; no live provider fetch. " +
-		"Follow every page, then use each child's external_id as parent_external_id to enumerate descendants. " +
-		"Missing or stale parent metadata means this is not proof of the complete provider hierarchy.",
+		"List the indexed DIRECT children of this originating-system parent id. Needs kind " +
+		"knowledge, `provider` and `connector_id`. See INDEXED DIRECT CHILDREN in this tool's description.",
 	list_connector_id:
-		"Exact connector instance ID stored in additional_metadata.connector_id; knowledge only. " +
-		"Required for parent_external_id because provider IDs can repeat across sites/accounts. " +
-		"Resolve the parent using external_id or url and copy its returned connector_id; never guess it. " +
-		"For existing identity lookups this is optional: omitting it can return candidates from multiple connections.",
+		"Exact connector id (additional_metadata.connector_id), copied from a resolved source; " +
+		"never guessed. Required with parent_external_id; optional otherwise. kind knowledge only.",
 	list_url:
-		"Look up a source by its exact original URL (the `url` stored at ingestion). Exact match " +
-		"only — no prefix or partial. Use it when you have the full canonical link to a document. " +
-		"Only valid with kind: knowledge. Prefer `external_id` when you have a provider id, " +
-		"since URLs vary in trailing form. This does not open or fetch an arbitrary web URL.",
+		"Exact original URL stored at ingest; no prefix or partial match, no web fetch. kind " +
+		"knowledge only. Prefer `external_id` when you have a provider id.",
 	list_provider:
-		"Restrict the listing to one connector provider (e.g. \"confluence\", \"jira\", " +
-		"\"google_drive\", \"github\"). Only valid with kind: knowledge. Most useful paired " +
-		"with `external_id`; provider alone does not identify a unique source or site.",
+		"One connector provider (e.g. \"confluence\", \"jira\"). kind knowledge only. It does not " +
+		"identify a unique source or site by itself.",
 	list_metadata:
 		"Exact-match filter on each item's `metadata`, as {key: value} — the keys set at " +
 		"ingest (e.g. {\"project\": \"hydradb\"}). Several keys must all match.",
@@ -263,7 +233,10 @@ const PARAM = {
 		"The item whose graph relations to read — the value shown as [id: …] in hydradb_query " +
 		"or in [brackets] in hydradb_list output. Omit it to read the relations of the whole collection.",
 	relations_kind:
-		"Which graph to read: 'knowledge' (default) or 'memory'. The two graphs are separate.",
+		"Which graph to read: 'knowledge' or 'memory'. The two graphs are separate. Leave it " +
+		"unset for an id from hydradb_query or hydradb_list: the tool reads the knowledge graph, " +
+		"and when that has nothing for the id it reads the memory graph and says so. Without " +
+		"an id, unset reads the knowledge graph only; pass 'memory' for the memory graph.",
 	relations_limit:
 		"How many relations to return (1-200, default 50). The result says when more exist " +
 		"and which `cursor` reads the next page.",
@@ -292,7 +265,9 @@ const PARAM = {
 		"The id of the item to start from — the value shown as [id: …] in hydradb_query results " +
 		"or in [brackets] in hydradb_list output.",
 	subgraph_kind:
-		"Which family the id belongs to: 'knowledge' (default) or 'memory'. The two graphs are separate.",
+		"Which family the id belongs to: 'knowledge' or 'memory'. The two graphs are separate. " +
+		"Leave it unset for an id from hydradb_query or hydradb_list: the tool looks in knowledge, " +
+		"and when the id is not there it looks in memory and says which one it found.",
 	subgraph_depth:
 		"How many hops to traverse from the item (default 5, max 10). 1 is its direct " +
 		"links only; larger values reach further along threads and hierarchies.",
@@ -323,10 +298,21 @@ const PARAM = {
 		"database refuses any other name.",
 	collection:
 		"Collection (sub-tenant) to target. Defaults to the collection chosen for " +
-		"this connection, if any. When the connection has NO default collection, " +
-		"the workspace's own is used unless you name one — call " +
-		"hydradb_list_collections to see the options and pass `collection` " +
-		"(or `collections` on hydradb_query to search several at once) to be explicit.",
+		"this connection, if any. When the connection has NO default collection, a " +
+		"write that names none goes to the workspace's own collection, so always name " +
+		"one on writes; a search that names none covers every collection (up to 10). " +
+		"hydradb_list_collections lists the options.",
+} as const;
+
+/**
+ * The scope and ACL parameters, short (OSS-122). Many tools take them, so the
+ * full PARAM text is in the server instructions ONCE, under SHARED PARAMETERS,
+ * and each tool schema carries only this.
+ */
+const SHARED_PARAM = {
+	database: `Database to target. Omit it for this connection's default. ${TOOL_NAMES.DATABASES} lists names.`,
+	collection: `Collection to target. Omit it for this connection's default (see COLLECTIONS in the server instructions). ${TOOL_NAMES.LIST_COLLECTIONS} lists names.`,
+	acl: "Principals to answer as (RBAC): emails, `domain:<host>` or `group:<provider>:<id>`. Omit it to read all this key can reach. Rules: SHARED PARAMETERS in the server instructions.",
 } as const;
 
 /** Parameter blurbs for the BYOG graph tools. */
@@ -355,9 +341,10 @@ const GRAPH_PARAM = {
 		"collection. Each collection is an independent graph; a query sees exactly one " +
 		"and never another's data.",
 	max_rows:
-		"Maximum rows to render in the response (default: 100). Caps what reaches the " +
-		"conversation, not what the query computes — to actually limit the work, put " +
-		"`LIMIT` in the Cypher.",
+		"Maximum rows to show in the response (default: 100), in the text and in the " +
+		"structured rows. Caps what reaches the conversation, not what the query computes " +
+		"or the server sends: HydraDB returns every row, so to limit the work put `LIMIT` " +
+		"in the Cypher.",
 	action:
 		'Which operation to perform: "create_database", "drop_collection", or ' +
 		'"drop_database". The two drops are irreversible.',
@@ -380,8 +367,6 @@ CALL THIS BEFORE ANSWERING whenever the answer could depend on the user's histor
 Searches both families by default. Every result carries \`[id: …]\` — pass it to hydradb_inspect for the full source, or to hydradb_delete to remove it.
 
 Tickets and other work items (Jira, Linear, GitHub): put the key in the query ("what happened with REV-2933"). The named item comes first; the items linked to it follow, each with a \`Relation:\` line saying how (e.g. "REV-3158 linked_to REV-2933"), and the named item's \`Links:\` line lists its links, parent and children. To trace a chain — an epic to its child, the child to a linked epic, that epic to the ticket that records the outcome — query each linked key in turn instead of stopping at the first document that summarises the plan. When the Metadata line carries an item's url, status or dates, cite the url and prefer the latest resolved item for "what was decided"; when it does not, open the item with hydradb_inspect before relying on them.
-
-Collections partition the database by use case. This connection's default (if it has one) is shown by hydradb_list_collections; when there is none, a search without \`collection\` covers every collection in the database (up to 10). Pass \`collection\`, or \`collections\` for several, to aim it where the answer should live.
 
 Examples:
   {"query": "how does the user prefer code review feedback"}
@@ -477,7 +462,9 @@ WRITES:
   - Updates on matched items: \`MATCH (n:Person {id: 1}) SET n.age = 31\`, \`REMOVE n.age\`, \`SET n:Engineer\`, or on an edge \`MATCH (:Person {id: 1})-[r:KNOWS]->(:Person {id: 2}) SET r.since = 2021\`.
   - Deletes: \`MATCH (n:Person {id: 3}) DETACH DELETE n\`, many nodes with \`UNWIND $rows AS row MATCH (n {id: row.id}) DETACH DELETE n\`, one edge with \`MATCH (:Person {id: 1})-[r:KNOWS]->(:Person {id: 2}) DELETE r\`, many with \`UNWIND $edges AS e MATCH (a {id: e.src})-[r:KNOWS]->(b {id: e.dst}) DELETE r\`. Always DETACH DELETE a node.
   Never write an edge together with its nodes, as in \`CREATE (:Person {id: 1})-[:KNOWS]->(:Person {id: 2})\`, \`MERGE (a:Person {id: 1})-[:KNOWS]->(b:Person {id: 2})\` or \`UNWIND $edges AS e CREATE (a {id: e.src})-[:KNOWS]->(b {id: e.dst})\`: one engine links the existing nodes, the other creates new nodes with the same \`id\`.
-  Fail with a 400 on the newer engine: a node without an INTEGER \`id\`, a label in a batch MERGE pattern, \`MERGE\` of a lone node, \`CREATE ... RETURN ...\`, several patterns in one CREATE, a MATCH then CREATE or MERGE outside an UNWIND, \`SET n = $map\`, \`SET n += ...\`, \`FOREACH\`, writes inside \`CALL { ... }\`, and UNWIND of plain values in a write (send row maps). Do not send index or constraint statements: HydraDB does not need them.
+  Fail with a 400 on the newer engine: a node without an INTEGER \`id\`, a label in a batch MERGE pattern, \`MERGE\` of a lone node, \`CREATE ... RETURN ...\`, several patterns in one CREATE, a MATCH then CREATE or MERGE outside an UNWIND, \`SET n = $map\`, \`SET n += ...\`, \`FOREACH\`, writes inside \`CALL { ... }\`, and UNWIND of plain values in a write (send row maps). Constraints and FULLTEXT or VECTOR indexes are refused on the newer engine.
+  INDEX THE KEY BEFORE A BULK LOAD: send \`CREATE INDEX FOR (n:Person) ON (n.id)\` once per label, before or after its first nodes. Both engines accept it (the newer one indexes every property itself and treats it as a no-op); a second run answers "already indexed", which is harmless. On the older engine, which most collections use today, every \`MATCH (a:Person {id: e.src})\` row without this index scans the whole collection: an edge batch then takes longer as the collection grows, and near 30,000 nodes a 2000-edge batch hits the 30 s write limit and writes nothing. With the index the same batch takes well under a second.
+  The node shape has no label in its MERGE, so the older engine cannot use the index there: each node batch still scans the collection. Keep node batches near 500 rows. For a large load where every node has exactly one label, \`UNWIND $rows AS row MERGE (n:Person {id: row.id}) SET n.name = row.name\` uses the index on the older engine; the newer engine refuses it with a 400 and writes nothing, and then the shape above is the one to use.
 
 READS that work on both: MATCH with labels and properties, typed traversal in either direction, variable-length paths (\`-[:KNOWS*1..3]->\`), several types (\`-[:KNOWS|MENTORS]->\`), WHERE (also \`IN\`, \`STARTS WITH\`, \`CONTAINS\`, \`IS NOT NULL\`), OPTIONAL MATCH, WITH, DISTINCT, ORDER BY/SKIP/LIMIT, UNION, count/sum/avg/min/max/collect, CASE, coalesce, \`type()\`, \`labels()\`, \`keys()\`, \`properties()\`, toUpper, toLower, parameters, map and list literals, \`CALL { WITH p ... }\` subqueries, and UNWIND of plain values (\`UNWIND $ids AS i MATCH (p:Person {id: i}) RETURN p.name AS name\` with \`{"ids": [1, 2]}\`).
   Has a relationship: \`MATCH (p:Person)-[:KNOWS]->() RETURN DISTINCT p.name AS name\`. Has none: \`MATCH (p:Person) OPTIONAL MATCH (p)-[r:KNOWS]->() WITH p, count(r) AS k WHERE k = 0 RETURN p.name AS name\`.
@@ -496,6 +483,7 @@ Reads are what a graph is for — multi-hop traversal, variable-length paths, ne
   MATCH (p:Person {name:$n})-[:KNOWS]->(nbr) RETURN nbr.name AS neighbor, count(*) AS c
 
 Writes go through this same tool, in the shapes listed below:
+  CREATE INDEX FOR (n:Person) ON (n.id)   (once per label, before a bulk load)
   UNWIND $rows AS row MERGE (n {id: row.id}) SET n:Person, n.name = row.name
   UNWIND $edges AS e MATCH (a:Person {id: e.src}) MATCH (b:Person {id: e.dst}) MERGE (a)-[:KNOWS {id: e.id}]->(b)
 
@@ -505,7 +493,7 @@ Always pass user data through \`params\` rather than building it into the query 
 
 ALIAS EVERYTHING you intend to read — \`RETURN n.name AS name\`. Unaliased expressions are keyed by their raw expression text.
 
-Large results are silently truncated server-side, so paginate anything that could be big: \`ORDER BY ... SKIP $offset LIMIT $limit\`. Without ORDER BY, the rows you lose are arbitrary.
+HydraDB does NOT cap results: the server computes and sends every row the query returns (a million-row RETURN is about 12 MB and takes seconds). This tool shows at most \`max_rows\` rows (default 100) and about 20,000 characters, says how many it left out, and refuses to read a response larger than 16 MB. To bound the work itself, put LIMIT in the Cypher, and page with \`ORDER BY ... SKIP $offset LIMIT $limit\`; without ORDER BY, pages can overlap or skip rows.
 
 Collections auto-create on first write, so there is no create-collection call. A write with no RETURN succeeds with zero rows — that is success, not failure. Requests are capped at 256 KiB, so batch bulk loads (~500 rows per call is a good start).
 
@@ -558,7 +546,7 @@ export const TOOL_DESCRIPTIONS = {
 		title: "Create a Hydra DB Database",
 		description: `Create a database. Creation is asynchronous: after this accepts the request, poll ${TOOL_NAMES.DATABASE_READINESS} until ready_for_ingestion is true. An OAuth connection confined to named databases may create only a name already approved for that connection.`,
 		params: {
-			database: "New database name. Required. On a confined OAuth connection, this name must already be in hydradb_databases.",
+			database: "New database name. Required. Use only lowercase letters, digits, '-' and '_', at most 255 characters. On a confined OAuth connection, this name must already be in hydradb_databases.",
 			embeddings_dimension: "Embedding vector dimension. Omit it to use Hydra DB's default. Set it only when the embedding model requires a specific dimension.",
 			database_metadata_schema: "Metadata fields to create with the database. Field names and types cannot later be removed, renamed, or changed.",
 		},
@@ -593,7 +581,7 @@ export const TOOL_DESCRIPTIONS = {
 
 	[TOOL_NAMES.DATABASE_STATS]: {
 		title: "Get Database Statistics",
-		description: "Get database-wide knowledge and memory row counts. Use it when the user asks how much data a database contains; unlike collection discovery, this tool fails if stats are unavailable.",
+		description: `Get database-wide row counts for knowledge and memory. A row is one stored CHUNK, not one document or memory: one long document is many rows. Use it for the size of a database. To count documents or memories, use the \`total\` of ${TOOL_NAMES.LIST}. Unlike collection discovery, this tool fails if stats are unavailable.`,
 		params: { database: DATABASE_PARAM },
 	},
 
@@ -601,7 +589,7 @@ export const TOOL_DESCRIPTIONS = {
 		title: "Query Hydra DB",
 		description: SEARCH_BODY,
 		params: {
-			acl: PARAM.acl,
+			acl: SHARED_PARAM.acl,
 			query: PARAM.query,
 			kind: PARAM.query_kind,
 			max_results: PARAM.max_results,
@@ -624,8 +612,8 @@ export const TOOL_DESCRIPTIONS = {
 			include_table_sql: PARAM.include_table_sql,
 			table_limit: PARAM.table_limit,
 			response_format: PARAM.response_format,
-			database: PARAM.database,
-			collection: PARAM.collection,
+			database: SHARED_PARAM.database,
+			collection: SHARED_PARAM.collection,
 			collections: PARAM.collections,
 		},
 	},
@@ -668,8 +656,8 @@ export const TOOL_DESCRIPTIONS = {
 				"(e.g. {name: 'transaction', fields: {date: 'date', amount: 'number'}}), or reuse " +
 				"a name already defined in this database. After indexing, call hydradb_inspect to " +
 				"check validation results and PDF extraction coverage.",
-			database: PARAM.database,
-			collection: PARAM.collection,
+			database: SHARED_PARAM.database,
+			collection: SHARED_PARAM.collection,
 		},
 	},
 
@@ -685,8 +673,8 @@ export const TOOL_DESCRIPTIONS = {
 				"Free-form keys to merge into additional_metadata. Existing keys not named here stay unchanged.",
 			acl:
 				"The complete replacement ACL. Pass all principals that should retain access. [] or null makes the item private; [\"__public__\"] makes it public to identified callers; omit acl to leave access unchanged.",
-			database: PARAM.database,
-			collection: PARAM.collection,
+			database: SHARED_PARAM.database,
+			collection: SHARED_PARAM.collection,
 		},
 	},
 
@@ -698,15 +686,15 @@ Use it for inventory questions ("what do you remember about me?", "which documen
 
 DIRECT LOOKUP BY PROVIDER ID OR EXACT URL: when the user gives a document's originating-system id or its full link (a Confluence page id such as the 123456 in .../pages/123456/..., a Jira key, a Drive file id, or the complete canonical URL), first use kind: "knowledge" with \`external_id\` (or \`url\`) to resolve matching sources, then hydradb_inspect the selected source or pass its id to hydradb_query \`source_ids\` to search within it. Both match EXACTLY: \`external_id\` is the stored provider id, \`url\` is the whole stored URL (no prefix, no partial, no URL normalization or live web fetch). Multiple selectors are combined with AND, not alternatives. Multiple sources may match: inspect the candidates rather than assuming uniqueness. These are identity lookups, not name search — there is no title/name selector here, so a document known only by its human title is still found with hydradb_query (semantic) or its \`titles\` filter, not with this tool.
 
-Results are paginated. The response says how many of the total it showed and how to reach the rest; do not treat the first page as the whole store. An empty result for an \`external_id\`/\`url\` lookup means no visible matching source on this page in the resolved database/collection. Check the scope, page and exact stored identity; it does not by itself prove the document was never ingested. Keep the caller's ACL unchanged. A legacy provider-metadata mismatch may need a separate external-id-only diagnostic, but never silently discard a requested filter.
+Results are paginated: the response says how many of the total it showed and how to reach the rest. An empty \`external_id\`/\`url\` lookup means no visible match on this page in the resolved scope, not proof that the document was never ingested. Never silently drop a requested filter.
 
-INDEXED DIRECT CHILDREN: pass \`parent_external_id\` (the provider parent ID, NOT its Hydra DB source ID), \`provider\` and \`connector_id\`, with kind: "knowledge". Resolve the parent first and copy its stored connector ID; provider alone does not namespace sites/accounts, and missing connector metadata cannot be guessed. Follow \`next_args\` while \`has_more\` is true, then use each returned child's \`children_args\` to enumerate descendants, tracking visited identities. This reads indexed parent metadata, not a live provider tree; missing/stale metadata or permissions can omit children. Existing external-ID/URL lookups without connector_id may return multiple candidates; never assume uniqueness. Preserve \`resolved_scope\` and caller ACL on every list/query/inspect call; there is no inherited last scope.
+INDEXED DIRECT CHILDREN: pass \`parent_external_id\` (the provider parent id, NOT its Hydra DB source id), \`provider\` and \`connector_id\`, with kind: "knowledge". Resolve the parent first and copy its stored connector id; never guess it. Follow \`next_args\` while \`has_more\` is true, then each child's \`children_args\` for descendants, tracking visited ids. This reads indexed metadata, not the live provider tree, so children can be missing. Keep \`resolved_scope\` and the caller ACL on every follow-up call; no scope is inherited.
 
 FILTERS AND SHAPE: \`metadata\` and \`additional_metadata\` narrow the listing to items whose stored metadata matches exactly ({key: value}, all keys must match). \`include_fields\` returns only the named fields for each row (use it to SEE metadata in the listing). \`group_threads\` folds comments and replies under the item they belong to instead of listing them as separate rows.
 
 Memory rows come back as [id] content. Knowledge and "all" rows as [id] — title (type), with no content — pass an id to hydradb_inspect for the text.`,
 		params: {
-			acl: PARAM.acl,
+			acl: SHARED_PARAM.acl,
 			kind: PARAM.kind,
 			source_ids: PARAM.source_ids,
 			external_id: PARAM.list_external_id,
@@ -720,8 +708,8 @@ Memory rows come back as [id] content. Knowledge and "all" rows as [id] — titl
 			additional_metadata: PARAM.list_additional_metadata,
 			include_fields: PARAM.list_include_fields,
 			group_threads: PARAM.list_group_threads,
-			database: PARAM.database,
-			collection: PARAM.collection,
+			database: SHARED_PARAM.database,
+			collection: SHARED_PARAM.collection,
 		},
 	},
 
@@ -733,9 +721,9 @@ Memory rows come back as [id] content. Knowledge and "all" rows as [id] — titl
 			kind: PARAM.relations_kind,
 			limit: PARAM.relations_limit,
 			cursor: PARAM.relations_cursor,
-			acl: PARAM.acl,
-			database: PARAM.database,
-			collection: PARAM.collection,
+			acl: SHARED_PARAM.acl,
+			database: SHARED_PARAM.database,
+			collection: SHARED_PARAM.collection,
 		},
 	},
 
@@ -747,9 +735,9 @@ Memory rows come back as [id] content. Knowledge and "all" rows as [id] — titl
 			kind: PARAM.subgraph_kind,
 			depth: PARAM.subgraph_depth,
 			max_sources: PARAM.subgraph_max_sources,
-			acl: PARAM.acl,
-			database: PARAM.database,
-			collection: PARAM.collection,
+			acl: SHARED_PARAM.acl,
+			database: SHARED_PARAM.database,
+			collection: SHARED_PARAM.collection,
 		},
 	},
 
@@ -757,14 +745,14 @@ Memory rows come back as [id] content. Knowledge and "all" rows as [id] — titl
 		title: "Inspect Hydra DB Source",
 		description: INSPECT_BODY,
 		params: {
-			acl: PARAM.acl,
+			acl: SHARED_PARAM.acl,
 			source_id: PARAM.fetch_source_id,
 			mode: PARAM.fetch_mode,
 			offset: PARAM.fetch_offset,
 			limit: PARAM.fetch_limit,
 			expiry_seconds: PARAM.expiry_seconds,
-			database: PARAM.database,
-			collection: PARAM.collection,
+			database: SHARED_PARAM.database,
+			collection: SHARED_PARAM.collection,
 		},
 	},
 
@@ -779,8 +767,8 @@ Take the id from hydradb_query or hydradb_list — never guess one. Confirm with
 			ids: PARAM.delete_ids,
 			id: PARAM.delete_id,
 			kind: PARAM.delete_kind,
-			database: PARAM.database,
-			collection: PARAM.collection,
+			database: SHARED_PARAM.database,
+			collection: SHARED_PARAM.collection,
 		},
 	},
 
@@ -793,7 +781,7 @@ Take the id from hydradb_query or hydradb_list — never guess one. Confirm with
 			"live in more than one. Call it once when you need it; there is no need to call it before every request. Also use it before " +
 			`${TOOL_NAMES.DELETE_COLLECTION} so you delete a name that actually exists.`,
 		params: {
-			database: PARAM.database,
+			database: SHARED_PARAM.database,
 		},
 	},
 
@@ -806,7 +794,7 @@ Confirm with the user before deleting a collection they did not name. Take the c
 			collection:
 				"The collection (sub-tenant) to delete. Required. Take it from " +
 				`${TOOL_NAMES.LIST_COLLECTIONS}.`,
-			database: PARAM.database,
+			database: SHARED_PARAM.database,
 		},
 	},
 
@@ -840,8 +828,8 @@ Confirm with the user before deleting a collection they did not name. Take the c
 				"[id: …] values from query results. Up to 100; duplicates are dropped.",
 			metadata: "Small string map of your own labels for later filtering, e.g. an eval run " +
 				"name. Up to 20 entries.",
-			database: PARAM.database,
-			collection: PARAM.collection,
+			database: SHARED_PARAM.database,
+			collection: SHARED_PARAM.collection,
 		},
 	},
 
@@ -850,14 +838,17 @@ Confirm with the user before deleting a collection they did not name. Take the c
 		description:
 			"Check whether ingested sources have finished indexing. Ingestion is " +
 			"asynchronous: hydradb_ingest returns as soon as the source is queued, and " +
-			"the content is not searchable until indexing reaches a terminal state. " +
+			"the content is not searchable until the vector index is written. " +
+			"`queued` and `processing` are not searchable yet. `graph_creation` IS " +
+			"searchable: hydradb_query finds the item, and only its graph relations are " +
+			"still being built. `completed` and `errored` are final. " +
 			"Use this after ingesting when you need to confirm the write landed — " +
 			"an empty hydradb_query result shortly after an ingest usually means " +
 			"'still indexing', not 'the save failed'.",
 		params: {
 			ids: "The source IDs to check, as returned by hydradb_ingest.",
-			database: PARAM.database,
-			collection: PARAM.collection,
+			database: SHARED_PARAM.database,
+			collection: SHARED_PARAM.collection,
 		},
 	},
 
@@ -1067,8 +1058,8 @@ Confirm with the user before deleting a collection they did not name. Take the c
 			max_results: PARAM.max_results,
 			mode: PARAM.mode,
 			graph_context: PARAM.graph_context,
-			database: PARAM.database,
-			collection: PARAM.collection,
+			database: SHARED_PARAM.database,
+			collection: SHARED_PARAM.collection,
 		},
 	},
 
@@ -1086,8 +1077,8 @@ Confirm with the user before deleting a collection they did not name. Take the c
 			infer: PARAM.infer,
 			is_markdown: PARAM.is_markdown,
 			overwrite: PARAM.overwrite,
-			database: PARAM.database,
-			collection: PARAM.collection,
+			database: SHARED_PARAM.database,
+			collection: SHARED_PARAM.collection,
 		},
 	},
 
@@ -1099,8 +1090,8 @@ Confirm with the user before deleting a collection they did not name. Take the c
 			source_id:
 				"Source identifier to group all turns from the same session together",
 			user_name: PARAM.user_name,
-			database: PARAM.database,
-			collection: PARAM.collection,
+			database: SHARED_PARAM.database,
+			collection: SHARED_PARAM.collection,
 		},
 	},
 
@@ -1108,8 +1099,8 @@ Confirm with the user before deleting a collection they did not name. Take the c
 		title: "List Memories (deprecated)",
 		description: deprecated(TOOL_NAMES.LIST_MEMORIES, LIST_MEMORIES_BODY),
 		params: {
-			database: PARAM.database,
-			collection: PARAM.collection,
+			database: SHARED_PARAM.database,
+			collection: SHARED_PARAM.collection,
 		},
 	},
 
@@ -1118,8 +1109,8 @@ Confirm with the user before deleting a collection they did not name. Take the c
 		description: deprecated(TOOL_NAMES.LIST_SOURCES, LIST_SOURCES_BODY),
 		params: {
 			source_ids: PARAM.source_ids,
-			database: PARAM.database,
-			collection: PARAM.collection,
+			database: SHARED_PARAM.database,
+			collection: SHARED_PARAM.collection,
 		},
 	},
 
@@ -1131,8 +1122,8 @@ Confirm with the user before deleting a collection they did not name. Take the c
 			mode: PARAM.fetch_mode,
 			offset: PARAM.fetch_offset,
 			limit: PARAM.fetch_limit,
-			database: PARAM.database,
-			collection: PARAM.collection,
+			database: SHARED_PARAM.database,
+			collection: SHARED_PARAM.collection,
 		},
 	},
 
@@ -1144,8 +1135,8 @@ Confirm with the user before deleting a collection they did not name. Take the c
 		),
 		params: {
 			memory_id: PARAM.memory_id,
-			database: PARAM.database,
-			collection: PARAM.collection,
+			database: SHARED_PARAM.database,
+			collection: SHARED_PARAM.collection,
 		},
 	},
 } as const;
@@ -1177,7 +1168,7 @@ THE TOOLS
 - ${TOOL_NAMES.DATABASE_READINESS} — check whether database provisioning finished and ingestion can start.
 - ${TOOL_NAMES.DATABASE_SCHEMA_INSPECT} — read the metadata keys and types a database accepts.
 - ${TOOL_NAMES.DATABASE_SCHEMA_UPDATE} — add fields to a database's metadata schema. Fields cannot be removed or retyped.
-- ${TOOL_NAMES.DATABASE_STATS} — read database-wide knowledge and memory row counts.
+- ${TOOL_NAMES.DATABASE_STATS} — read database-wide knowledge and memory row (chunk) counts.
 - ${TOOL_NAMES.LIST_COLLECTIONS} — the collections inside a database, with this connection's default marked. Call it before choosing a collection when the connection has no default.
 - ${TOOL_NAMES.FEEDBACK} — report whether a query's results were actually useful, using the request_id that query printed. Say what the right answer was (\`ground_truth_answer\`) or which sources held it (\`ground_truth_source_ids\`) when you know — that is machine-checkable and worth far more than prose. It records a signal; it never changes the query's result or the stored data.
 - ${TOOL_NAMES.DELETE_COLLECTION} — irreversible removal of one collection and everything in it. Confirm first. Take the name from ${TOOL_NAMES.LIST_COLLECTIONS}.
@@ -1225,4 +1216,10 @@ Choose by the question, not the vocabulary: "what has the user told me about X" 
 
 Working against an unfamiliar collection, discover its structure by querying it (\`MATCH (n) UNWIND labels(n) AS l RETURN l, count(*) AS c ORDER BY l\`) rather than guessing labels, which yields empty results that look like missing data.
 
-All tools require HYDRADB_API_KEY and HYDRADB_DATABASE in the environment. The graph tools additionally read HYDRADB_GRAPH_DATABASE and HYDRADB_GRAPH_COLLECTION for their default scope, and can be disabled with HYDRADB_MCP_GRAPH_TOOLS=0. The database management tools (create, delete, readiness, stats and the two metadata schema tools) can be disabled with HYDRADB_MCP_DATABASE_TOOLS=0; ${TOOL_NAMES.DATABASES} stays.`;
+SHARED PARAMETERS
+
+- \`database\`: ${PARAM.database}
+- \`collection\`: ${PARAM.collection}
+- \`acl\`: ${PARAM.acl}
+
+All tools require HYDRADB_API_KEY. HYDRADB_DATABASE sets the default database; on the hosted server the X-HydraDB-Database header does, and without it pass \`database\` on each call. While the org has no connector, the tool list shows only the connector tools that start one; set HYDRADB_MCP_CONNECTOR_TOOLS=1 to always list all of them. The graph tools additionally read HYDRADB_GRAPH_DATABASE and HYDRADB_GRAPH_COLLECTION for their default scope, and can be disabled with HYDRADB_MCP_GRAPH_TOOLS=0. The database management tools (create, delete, readiness, stats and the two metadata schema tools) can be disabled with HYDRADB_MCP_DATABASE_TOOLS=0; ${TOOL_NAMES.DATABASES} stays.`;

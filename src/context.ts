@@ -357,6 +357,19 @@ export function renderedChunkCount(response: RecallResponse): number {
 }
 
 /**
+ * The context family a recalled chunk belongs to, from its `sourceType`.
+ *
+ * The API stamps a memory's chunks `memory`; a knowledge source carries its
+ * own type (`document`, `slack`, `notion`, ...). Unknown when the API sent no
+ * type, so nothing is claimed then.
+ */
+export function chunkKind(sourceType: string | null | undefined): "memory" | "knowledge" | undefined {
+	if (sourceType == null || sourceType === "") return undefined;
+
+	return sourceType === "memory" ? "memory" : "knowledge";
+}
+
+/**
  * Render, and report how many chunks the caller can actually see.
  *
  * `buildRecalledContext` returns only the text, so a caller counting chunks had
@@ -496,7 +509,10 @@ function render(
 			chunk.relevancyScore != null
 				? `  (${Math.round(chunk.relevancyScore * 100)}%)`
 				: "";
-		lines.push(`Chunk ${rendered}${chunkId ? `  [id: ${chunkId}]` : ""}${score}`);
+
+		// The family, so the id can go to a tool that takes `kind` (OSS-121).
+		const kind = chunkKind(chunk.sourceType);
+		lines.push(`Chunk ${rendered}${chunkId ? `  [id: ${chunkId}]` : ""}${kind ? `  kind: ${kind}` : ""}${score}`);
 		if (chunk.collection) lines.push(`Collection: ${JSON.stringify(chunk.collection)}`);
 
 		const meta = chunk.additionalMetadata ?? {};
