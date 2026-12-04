@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { type HydraDB as Sdk, type HydraDBClient, HydraDBError } from "@hydradb/sdk";
+import { type HydraDB as Sdk, HydraDBClient, HydraDBError } from "@hydradb/sdk";
 import { z } from "zod";
 
 import {
@@ -1785,3 +1785,45 @@ test("real SDK markdown query sends response_format=markdown and returns the str
 	assert.equal(markdown, "## Results");
 	assert.equal(requestId, "r-md");
 });
+
+// The SDK parses some error bodies (400, 403) through its own types, which
+// rename `meta.request_id` to `meta.requestId`. A test that builds the error by
+// hand keeps the wire name and cannot see that, so this one makes a real SDK
+// client parse a real response.
+for (const status of [400, 403, 409, 500]) {
+	test(`an SDK ${status} keeps the API request id in the tool error`, async () => {
+		const answer = {
+			success: false,
+			data: null,
+			error: { code: "FORBIDDEN", message: "database limit reached" },
+			meta: { request_id: "req_sdk_path_1", api_version: "2", latency_ms: 3 },
+		};
+
+		const stub: typeof fetch = async () =>
+			new Response(JSON.stringify(answer), {
+				status,
+				headers: { "content-type": "application/json" },
+			});
+
+		const sdk = new HydraDBClient({
+			token: "t",
+			baseUrl: "http://hydra.invalid",
+			fetch: stub,
+			maxRetries: 0,
+		});
+
+		const hydra = new HydraDB({ token: "t", database: "db_test", maxRetries: 0 }, sdk);
+
+		await assert.rejects(
+			() => hydra.databases.create({ database: "db_new" }),
+			(error: Error) => {
+				assert.ok(error instanceof HydraWrapperError);
+				assert.equal(error.status, status);
+				assert.match(error.message, /FORBIDDEN: database limit reached/);
+				assert.match(error.message, /\(request_id: req_sdk_path_1\)/);
+
+				return true;
+			},
+		);
+	});
+}
