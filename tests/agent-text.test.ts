@@ -14,7 +14,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { z } from "zod";
 
 import { type JsonValue, jsonValue } from "../src/adapters.js";
-import { TOOL_DESCRIPTIONS } from "../src/descriptions.js";
+import { SERVER_INSTRUCTIONS, TOOL_DESCRIPTIONS } from "../src/descriptions.js";
 import { MAX_QUERY_RESPONSE_BYTES } from "../src/hydra/graph.js";
 import { GraphResource, HydraDB, HydraWrapperError } from "../src/hydra/index.js";
 import type { GraphRow } from "../src/hydra/index.js";
@@ -417,7 +417,8 @@ test("the ingest description no longer contradicts the ingest behaviour", () => 
 	assert.doesNotMatch(ingest.kind!, /source_id except/);
 	assert.match(ingest.kind!, /`source_id`, `title` and `metadata` work with both kinds/);
 	// The collection default must agree with hydradb_list_collections: name one on writes.
-	assert.match(ingest.collection!, /always name\s+one on writes/);
+	// The full collection text is on the tool or, with short tool schemas, in the server instructions.
+	assert.match(`${ingest.collection!}\n${SERVER_INSTRUCTIONS}`, /always name\s+one on writes/);
 });
 
 test("the database_create description states the name rule", () => {
