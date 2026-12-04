@@ -93,7 +93,7 @@ test("root metadata document and WWW-Authenticate remain unchanged", () => {
 		scopes_supported: ["hydradb"],
 		bearer_methods_supported: ["header"],
 		resource_name: "Hydra DB MCP",
-		resource_documentation: "https://docs.hydradb.com/mcp",
+		resource_documentation: "https://docs.hydradb.com/plugins/mcp",
 	});
 	assert.equal(
 		wwwAuthenticate(CONFIG),
@@ -274,6 +274,8 @@ const allowedHosts = buildAllowedHosts(0, []);
 let introspectAnswer: () => { status: number; body?: unknown } = () => ({ status: 200, body: active() });
 
 before(async () => {
+	// The default tools/list counts the org's connectors through the real API; a unit test must not.
+	process.env.HYDRADB_MCP_CONNECTOR_TOOLS = "1";
 	const { fetchFn } = fakeFetch(() => introspectAnswer());
 	const app = createHttpApp({
 		port: 0,
@@ -527,15 +529,15 @@ test("API keys keep working unchanged with OAuth on", async () => {
 		TOOLS_LIST,
 	);
 	assert.equal(key.status, 200, key.body);
-	// And a key with no database is still the 400 it always was.
+	// A key with no database connects too (OSS-123): the tools then take `database` per call.
 	const noDb = await request(
 		"POST",
 		"/",
 		{ host: `127.0.0.1:${port}`, ...JSON_HEADERS, authorization: "Bearer sk_live_abc.def" },
 		TOOLS_LIST,
 	);
-	assert.equal(noDb.status, 400);
-	assert.match(JSON.parse(noDb.body).error.message, /X-HydraDB-Database/);
+
+	assert.equal(noDb.status, 200, noDb.body);
 });
 
 test("an OAuth token supplies the database, so no header is needed", async () => {

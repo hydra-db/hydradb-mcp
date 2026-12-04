@@ -159,3 +159,15 @@ export const ALIAS_REPLACEMENTS: Record<string, string> = {
 	[TOOL_NAMES.FETCH_CONTENT]: TOOL_NAMES.INSPECT,
 	[TOOL_NAMES.DELETE_MEMORY]: TOOL_NAMES.DELETE,
 };
+
+/**
+ * The connector tools tools/list always shows. While the org has no connector,
+ * the default listing (HYDRADB_MCP_CONNECTOR_TOOLS unset or "auto") shows only
+ * these: the rest act on an existing connector, so there is nothing to call them on.
+ */
+export const CONNECTOR_ENTRY_TOOL_NAMES = [
+	TOOL_NAMES.CONNECTOR_PROVIDER_LIST,
+	TOOL_NAMES.CONNECTOR_PROVIDER_INSPECT,
+	TOOL_NAMES.CONNECTOR_LIST,
+	TOOL_NAMES.CONNECTOR_CONNECT,
+] as const;

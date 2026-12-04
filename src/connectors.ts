@@ -403,6 +403,13 @@ export class ConnectorTools {
 		return { text: lines.join("\n"), data: projectProviderDetail(result) };
 	}
 
+	/** Whether this connection can see at least one connector, with the same filter as list. */
+	async hasVisibleConnector(opts?: RequestOptions): Promise<boolean> {
+		const result = await this.hydra.connectors.list({}, opts);
+
+		return result.connectors.some((connector) => this.allows(connector.database, connector.collection));
+	}
+
 	async list(input: ConnectorListInput, opts?: RequestOptions): Promise<ConnectorToolResponse> {
 		const result = await this.hydra.connectors.list(input, opts);
 

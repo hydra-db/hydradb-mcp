@@ -230,6 +230,7 @@ test("indexed child listing requires provider and connector, preserves filters/A
 		return json({ sources: [{ id: `child-${page}`, app_external_id: `external-${page}`, app_provider: "confluence", app_parent_id: "123456", additional_metadata: { connector_id: "synthetic-connector", private_field: "do-not-emit" } }], total: 2, pagination: { page, page_size: 1, has_next: page === 1 } });
 	});
 	const schema = (await client.listTools()).tools.find((tool) => tool.name === "hydradb_list")!.inputSchema;
+	calls.length = 0; // tools/list counts the org's connectors (OSS-122); only the list calls below matter.
 	assert.ok(schema.properties?.parent_external_id);
 	assert.ok(schema.properties?.connector_id);
 	for (const args of [{ kind: "knowledge", parent_external_id: "123456" }, { kind: "knowledge", parent_external_id: "123456", provider: "confluence" }, { kind: "memory", parent_external_id: "123456", provider: "confluence", connector_id: "synthetic-connector" }, { kind: "memory", connector_id: "synthetic-connector" }, { kind: "knowledge", parent_external_id: " ", provider: "confluence" }]) {

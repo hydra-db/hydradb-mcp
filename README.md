@@ -62,7 +62,13 @@ The names follow the connector section of `CONTRACT.md`: noun first, verb last, 
 words the CLI (`hydradb connector resource add`) and the plugin
 (`/hydradb:connector-resource-add`) use.
 
-Connector tools are on by default. Set `HYDRADB_MCP_CONNECTOR_TOOLS=0` to
+Connector tools are on by default. While the org has no connector, `tools/list`
+shows only the four that start one (`hydradb_connector_provider_list`,
+`hydradb_connector_provider_inspect`, `hydradb_connector_list` and
+`hydradb_connector_connect`); the other 13 act on an existing connector, so they
+are left out to keep the tool list small. They stay callable, and a stdio client
+is told to list the tools again when `hydradb_connector_list` finds a new
+connector. Set `HYDRADB_MCP_CONNECTOR_TOOLS=1` to always list all 17, or `0` to
 withhold the whole family. A confined OAuth connection sees only connectors
 assigned to an allowed database and collection. Connectors with no destination stay
 hidden, and every by-ID read checks the connector before reading status,
@@ -557,7 +563,7 @@ Checks whether ingested sources have finished indexing.
 | `HYDRADB_GRAPH_DATABASE` | Default graph database for the Cypher tools | `HYDRADB_DATABASE` |
 | `HYDRADB_GRAPH_COLLECTION` | Default graph collection | `default` |
 | `HYDRADB_MCP_GRAPH_TOOLS` | Register the graph tools (`0` withholds them) | *on* |
-| `HYDRADB_MCP_CONNECTOR_TOOLS` | Register the connector tools (`0` withholds them) | *on* |
+| `HYDRADB_MCP_CONNECTOR_TOOLS` | Connector tools: `auto` lists the 13 management tools only when the org has a connector; `1` always lists all 17; `0` withholds them | `auto` |
 | `HYDRADB_OAUTH_ISSUER` | Dashboard origin for connector completion links. In the HTTP server it is also one of the three [OAuth](#sign-in-with-hydradb-oauth) settings: OAuth turns on when all three are set, and the server warns at startup (OAuth stays off) when the other two are missing | `https://app.hydradb.com` for connector links |
 | `HYDRADB_MCP_DATABASE_TOOLS` | Register the database management tools (`0` withholds them) | *on* |
 | `HYDRADB_TELEMETRY` | `1` turns on [tool-call analytics](#telemetry) on stdio (it also needs `POSTHOG_PROJECT_TOKEN`); `0` turns them off everywhere | *off* on stdio |
@@ -749,16 +755,22 @@ number of independent users. The headers a request may send:
 | Header | Maps to | Required |
 | --- | --- | --- |
 | `Authorization: Bearer <key>` | Hydra DB API key (`X-HydraDB-Api-Key` also accepted) | Yes\* |
-| `X-HydraDB-Database` | Default database (tenant scope) | Yes\* |
+| `X-HydraDB-Database` | Default database (tenant scope). Without it, each tool call names a `database` | No |
 | `X-HydraDB-Collection` | Default collection (sub-tenant); unset means the workspace's own collection | No |
 | `X-HydraDB-Graph-Database` | Default graph database for the Cypher tools; defaults to the request's database | No |
 | `X-HydraDB-Graph-Collection` | Default graph collection; defaults to `default` | No |
 
 \* Unless the server was started with `HYDRADB_API_KEY` / `HYDRADB_DATABASE` in
 its environment (single-tenant self-host, below), in which case a request may
-omit them and fall back to the server's own credentials. A request that supplies
-neither a header nor a server-side default is refused: `401` with no key, `400`
-with a key but no database.
+omit them and fall back to the server's own credentials. A request with no key
+and no server-side key is refused with `401`.
+
+A connection with a key but no database works: `hydradb_databases`,
+`hydradb_database_create` and the connector tools need no database, so a new
+user can find or make one first. A tool that needs a database and gets no
+`database` argument fails with an error that says to call `hydradb_databases` or
+`hydradb_database_create` and then pass `database`. The key alone decides which
+org's databases a call can reach; the header only picks a default.
 
 Every tool additionally accepts optional `database` and `collection` parameters
 directly in its arguments (e.g. `hydradb_query` with `{"query": "...", "database": "tenant_b"}`),

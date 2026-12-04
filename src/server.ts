@@ -24,6 +24,7 @@ import {
 	assertCollectionAllowed,
 	assertDatabaseAllowed,
 	hasEntries,
+	requireDatabase,
 } from "./hydra/index.js";
 import type {
 	ContextKind,
@@ -40,7 +41,8 @@ import type {
 import { logger } from "./logger.js";
 import type { ToolCall } from "./telemetry.js";
 import { type TableInspectionReports, recordTypeReportSchema, recordTypeSchema, renderTableQuery, tableExtractionSchema, tableQuerySchema } from "./record-type.js";
-import { ALIAS_REPLACEMENTS, CONNECTOR_TOOL_NAMES, type DATABASE_TOOL_NAMES, DEPRECATED_TOOL_NAMES, TOOL_NAMES } from "./tool-names.js";
+import { installToolListFilter } from "./tool-list.js";
+import { ALIAS_REPLACEMENTS, CONNECTOR_ENTRY_TOOL_NAMES, CONNECTOR_TOOL_NAMES, type DATABASE_TOOL_NAMES, DEPRECATED_TOOL_NAMES, TOOL_NAMES } from "./tool-names.js";
 import type { IngestItemOutcome, IngestOutcome, IngestRejectedItem, MemoryResultItem } from "./types.js";
 import { SERVER_VERSION } from "./version.js";
 
@@ -684,6 +686,16 @@ function sentence(text: string): string {
 	return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
+/** How long tools/list waits for the connector count before it lists every connector tool. */
+const CONNECTOR_PROBE_MS = 3000;
+
+/** The connector tools that need an existing connector: the default listing hides them while there is none. */
+const CONNECTOR_ENTRY_TOOLS = new Set<string>(CONNECTOR_ENTRY_TOOL_NAMES);
+
+const CONNECTOR_MANAGEMENT_TOOL_NAMES: readonly string[] = CONNECTOR_TOOL_NAMES.filter(
+	(name) => !CONNECTOR_ENTRY_TOOLS.has(name),
+);
+
 export function createHydraDBServer(
 	hydraOverride?: HydraDB,
 	/**
@@ -734,6 +746,8 @@ export function createHydraDBServer(
 	}
 
 	const connectorTools = new ConnectorTools(hydra, connectorConfig.dashboardUrl);
+	// Set by the last tools/list on this server: whether it left the connector management tools out.
+	let connectorToolsHidden = false;
 
 	// --- Handlers (shared by canonical tools and their deprecated aliases) ---
 
@@ -849,7 +863,7 @@ export function createHydraDBServer(
 		// Trimmed, with the connection's database as the fallback: the same
 		// value the query client resolves, so every message names the database
 		// that was actually searched.
-		const database = args.database?.trim() || hydra.database;
+		const database = requireDatabase(args.database, hydra.database);
 		let scopeCollection = args.collection;
 		let scopeCollections = args.collections;
 		let widened: string[] | undefined;
@@ -2994,16 +3008,21 @@ export function createHydraDBServer(
 		// A confined connection may always use its default, so it belongs in the
 		// list. Otherwise the list is the API's, and a default it does not name
 		// is reported as missing rather than listed as if it existed.
-		if (confined && !databases.includes(defaultDatabase)) databases.unshift(defaultDatabase);
+		if (confined && defaultDatabase && !databases.includes(defaultDatabase)) databases.unshift(defaultDatabase);
 
 		const lines = databases.map(
 			(d) => `  - ${d}${d === defaultDatabase ? "  (default for this connection)" : ""}`,
 		);
 
-		const missingDefault = databases.includes(defaultDatabase)
-			? ""
-			: `\nThe default database for this connection, "${defaultDatabase}", is not among them: ` +
-				"it does not exist, or this key cannot reach it.";
+		// No default (a hosted connection without the X-HydraDB-Database header) is
+		// a normal state, not a missing database: say what to pass instead.
+		const missingDefault = !defaultDatabase
+			? "\nThis connection has no default database: pass `database` on every other tool, or " +
+				`create one with ${TOOL_NAMES.DATABASE_CREATE}.`
+			: databases.includes(defaultDatabase)
+				? ""
+				: `\nThe default database for this connection, "${defaultDatabase}", is not among them: ` +
+					"it does not exist, or this key cannot reach it.";
 
 		const note = confined
 			? "\nThis connection is confined to the database(s) above; any other name is refused. " +
@@ -3012,7 +3031,7 @@ export function createHydraDBServer(
 
 		return structuredResult(
 			`${databases.length} database(s):\n${lines.join("\n")}${note}`,
-			{ databases, default: defaultDatabase, confined },
+			{ databases, default: defaultDatabase || null, confined },
 		);
 	}
 
@@ -3094,7 +3113,7 @@ export function createHydraDBServer(
 		args: { database?: string },
 		signal?: AbortSignal,
 	): Promise<ToolResult> {
-		const database = args.database?.trim() || hydra.database;
+		const database = requireDatabase(args.database, hydra.database);
 		// Scoped like every other per-database tool. Both calls below go straight
 		// to the SDK, beneath the resource layer's own confinement check, so
 		// without this a database-confined grant could enumerate the collection
@@ -3213,7 +3232,7 @@ export function createHydraDBServer(
 			);
 		}
 
-		const database = args.database?.trim() || hydra.database;
+		const database = requireDatabase(args.database, hydra.database);
 
 		const res = await hydra.databases.deleteCollection(
 			{ database, collection },
@@ -3248,9 +3267,9 @@ export function createHydraDBServer(
 	 * scope(), so the same rule is applied here for every graph tool.
 	 */
 	function graphDatabase(override?: string): string {
-		const database = override?.trim() || graphConfig.database;
+		const database = requireDatabase(override, graphConfig.database);
 
-		if (database && database !== hydra.database) {
+		if (database !== hydra.database) {
 			assertDatabaseAllowed(database, hydra.allowedDatabases);
 		}
 
@@ -5619,7 +5638,17 @@ export function createHydraDBServer(
 				provider: z.string().trim().min(1).optional().describe(list.provider),
 				include_health: z.boolean().optional().describe(list.include_health),
 			},
-			(input, signal) => connectorTools.list({ provider: input.provider, includeHealth: input.include_health }, { signal }),
+			async (input, signal) => {
+				const listed = await connectorTools.list({ provider: input.provider, includeHealth: input.include_health }, { signal });
+
+				// A connector made since tools/list hid the family: tell a stateful client to list again.
+				if (connectorToolsHidden && Array.isArray(listed.data?.connectors) && listed.data.connectors.length > 0) {
+					connectorToolsHidden = false;
+					server.sendToolListChanged();
+				}
+
+				return listed;
+			},
 		);
 
 		connectorTool(TOOL_NAMES.CONNECTOR_INSPECT, readOnly, byConnector, (input, signal) => connectorTools.inspect(input.connector_id, { signal }));
@@ -5913,6 +5942,32 @@ export function createHydraDBServer(
 		destructive,
 	);
 	}
+
+	// --- tools/list (OSS-122) ---
+	//
+	// The default listing leaves out the connector tools that act on an existing
+	// connector while this connection can see none. They stay registered and callable.
+	installToolListFilter(server, {
+		hidden: async (signal) => {
+			connectorToolsHidden = false;
+
+			if (!connectorConfig.enabled || connectorConfig.listing !== "auto") return new Set();
+
+			const probe = new AbortController();
+			const stop = () => probe.abort(signal.reason);
+			const timer = setTimeout(() => probe.abort(new Error("connector probe timed out")), CONNECTOR_PROBE_MS);
+			signal.addEventListener("abort", stop, { once: true });
+
+			try {
+				connectorToolsHidden = !(await connectorTools.hasVisibleConnector({ signal: probe.signal }));
+			} finally {
+				clearTimeout(timer);
+				signal.removeEventListener("abort", stop);
+			}
+
+			return new Set(connectorToolsHidden ? CONNECTOR_MANAGEMENT_TOOL_NAMES : []);
+		},
+	});
 
 	return server.server;
 }
