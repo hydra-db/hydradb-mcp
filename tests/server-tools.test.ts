@@ -6435,3 +6435,111 @@ test("hydradb_inspect 404 for a missing database keeps the API text only", async
 	await client.close();
 	assert.deepEqual(calls.map((c) => c.errorStatus), [404]);
 });
+
+// OSS-116: tools/list advertises additionalProperties:false, but zod stripped
+// unknown keys, so a call with a wrong key ran without it and reported success.
+// The worst case: `acl` on a text ingest. The note was saved with no access
+// list, and every principal could read the "private" note.
+test("hydradb_ingest refuses a top-level acl and says how to set access", async () => {
+	const { hydra, calls } = mockHydra();
+	const client = await connect(hydra);
+
+	const result = await client.callTool({
+		name: "hydradb_ingest",
+		arguments: { text: "Private: salary review in March.", kind: "knowledge", acl: ["hr@acme.com"] },
+	});
+
+	const text = toolText(result);
+
+	assert.equal(result.isError, true);
+	assert.match(text, /Unknown argument\(s\) for hydradb_ingest: acl\./);
+	assert.match(text, /Accepted arguments: [^.]*\btext\b[^.]*\bapp_knowledge\b/);
+	assert.match(text, /app_knowledge/);
+	assert.match(text, /hydradb_update/);
+	assert.equal(calls.length, 0, "nothing reaches the API");
+
+	await client.close();
+});
+
+test("hydradb_ingest refuses acl on an items entry", async () => {
+	const { hydra, calls } = mockHydra();
+	const client = await connect(hydra);
+
+	const result = await client.callTool({
+		name: "hydradb_ingest",
+		arguments: { items: [{ text: "Deploy on Friday", acl: ["eng@acme.com"] }] },
+	});
+
+	const text = toolText(result);
+
+	assert.equal(result.isError, true);
+	assert.match(text, /Unknown argument\(s\) in an items entry: acl\./);
+	assert.match(text, /hydradb_update/);
+	assert.equal(calls.length, 0);
+
+	await client.close();
+});
+
+test("every tool refuses an unknown argument and lists the ones it accepts", async () => {
+	const { hydra, calls } = mockHydra();
+	const client = await connect(hydra);
+
+	for (const [name, args] of [
+		["hydradb_list", { kind: "all", totally_bogus_key: 123 }],
+		["hydradb_query", { query: "q", top_k: 5 }],
+		["hydradb_inspect", { id: "s1", sourceId: "s1" }],
+		["hydradb_feedback", { request_id: "84e839be-0000-0000-0000-000000000000", ground_truth: { answer: "Tuesdays" } }],
+		["hydradb_status", { ids: ["s1"], verbose: true }],
+		["hydradb_databases", { bogus: 1 }],
+	] as const) {
+		const result = await client.callTool({ name, arguments: args });
+		const text = toolText(result);
+		const bogus = Object.keys(args).at(-1)!;
+
+		assert.equal(result.isError, true, `${name} should refuse ${bogus}`);
+		assert.match(text, new RegExp(`Unknown argument\\(s\\) for ${name}: ${bogus}\\.`), name);
+		assert.match(text, name === "hydradb_databases" ? /This tool takes no arguments\./ : /Accepted arguments: \w/, name);
+		assert.doesNotMatch(text, /hydradb_update with/, `${name} gets no ingest acl hint`);
+	}
+
+	assert.equal(calls.length, 0, "nothing reaches the API");
+
+	await client.close();
+});
+
+test("tools that take acl, and documented aliases, still work under strict input", async () => {
+	const { hydra, calls } = mockHydra();
+	const client = await connect(hydra);
+
+	for (const [name, args] of [
+		["hydradb_query", { query: "q", acl: ["eve@acme.com"] }],
+		["hydradb_inspect", { id: "s1", acl: ["eve@acme.com"] }],
+		["hydradb_inspect", { source_id: "s1" }],
+		["hydradb_update", { id: "s1", acl: ["hr@acme.com"] }],
+		["hydradb_ingest", { app_knowledge: [{ id: "a1", kind: "message", fields: { body: "x" }, acl: ["hr@acme.com"] }] }],
+		["hydradb_feedback", { request_id: "84e839be-0000-0000-0000-000000000000", ground_truth_answer: "Tuesdays" }],
+	] as const) {
+		const result = await client.callTool({ name, arguments: args });
+
+		assert.doesNotMatch(toolText(result), /Unknown argument/, `${name} ${JSON.stringify(args)}`);
+	}
+
+	assert.deepEqual(
+		calls.map((c) => c.method),
+		["query", "inspect", "inspect", "update", "ingest", "feedback"],
+	);
+
+	await client.close();
+});
+
+test("tools/list still advertises additionalProperties:false for every tool", async () => {
+	const { hydra } = mockHydra();
+	const client = await connect(hydra);
+	const { tools } = await client.listTools();
+
+	for (const tool of tools) {
+		assert.equal(tool.inputSchema.additionalProperties, false, tool.name);
+	}
+
+	await client.close();
+});

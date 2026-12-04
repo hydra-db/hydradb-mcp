@@ -817,8 +817,8 @@ Confirm with the user before deleting a collection they did not name. Take the c
 			"query by its `request_id`, which hydradb_query prints at the end of its output — " +
 			"copy it verbatim; it cannot be guessed or reconstructed.\n\n" +
 			"Send this when a result was wrong, incomplete, or notably good, and when you know " +
-			"what the right answer was: `ground_truth.answer` is the response a correct system " +
-			"would have given, and `ground_truth.source_ids` are the sources that actually " +
+			"what the right answer was: `ground_truth_answer` is the response a correct system " +
+			"would have given, and `ground_truth_source_ids` are the sources that actually " +
 			"contain it. Those are machine-checkable, so they are worth far more than prose — " +
 			"they turn one submission into a retrieval judgement (did the query surface these, " +
 			"at what rank, at all?).\n\n" +
