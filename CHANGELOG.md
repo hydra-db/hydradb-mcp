@@ -15,55 +15,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `has_more` is now true whenever more relations exist, as the text says;
   `next_cursor` is null when the rest cannot be paged. An empty page that is
   truncated is not the end, so the memory-graph fallback does not replace it.
-- `hydradb_subgraph` and `hydradb_relations` found nothing for a memory id from
-  `hydradb_query` or `hydradb_list` unless the caller passed `kind: "memory"`.
-  With `kind` unset they now look in memory when knowledge has nothing, and say
-  so. `hydradb_query` shows `kind: memory` or `kind: knowledge` next to each id
-  (OSS-121).
-- `hydradb_status` called `graph_creation` "not yet searchable". It is
-  searchable; only the graph is still being built. The result now also gives
-  `searchable` and `graph_complete` for each id (OSS-124).
-- Error and status texts named REST endpoints (`GET /databases`,
-  `POST /byog/query`). They now name the tool to call. A batch ingest lists the
-  item ids in its text. Stats say that a row is a chunk, not a document.
-  `hydradb_database_create` states and checks the name rule. The ingest
-  descriptions of `is_markdown`, `kind` and `collection` now match what the
-  server does (OSS-125).
-- The `hydradb_graph_query` description said large results are truncated on the
-  server. HydraDB returns every row. The tool now says so, bounds its
-  structured rows by size as well as by count, and stops reading a response
-  larger than 16 MB (OSS-133).
-- The graph dialect text said not to send index statements. On the engine most
-  collections use, an edge batch without an index on `id` scans the collection
-  per row and times out near 30,000 nodes. The text now says to create the index
-  first, and a write timeout says the same (ENG-5596).
-- Tools now refuse arguments they do not take. Before, the server dropped an
-  unknown argument and ran the call without it, although `tools/list` says
-  `additionalProperties: false`. For example, `acl` on a text ingest was dropped,
-  so a note the caller meant to keep private was readable by every principal.
-  The error names the unknown key and lists the accepted ones. For `acl` on an
-  ingest, it points to `app_knowledge` items, and warns that `hydradb_update`
-  with `acl` after an ingest leaves the item readable until the update completes.
-- The `hydradb_feedback` description named `ground_truth.answer` and
-  `ground_truth.source_ids`. The real arguments are `ground_truth_answer` and
-  `ground_truth_source_ids`.
-
-### Changed
-
-- `tools/list` is smaller (OSS-122). With an org that has no connector it went
-  from 39 tools and 102,809 bytes to 26 tools and about 78.6 KB. The 13
-  connector tools that act on an existing connector are listed only when the org
-  has one (`HYDRADB_MCP_CONNECTOR_TOOLS=1` lists them always); they stay
-  callable. The long `database`, `collection` and `acl` texts are in the server
-  instructions once, under SHARED PARAMETERS, instead of on every tool. The
-  `$schema` line is gone from each listed schema, and some `hydradb_query` and
-  `hydradb_list` texts are shorter.
-- The hosted server accepts a connection without `X-HydraDB-Database` (OSS-123).
-  `hydradb_databases`, `hydradb_database_create` and the connector tools work
-  without a database. A tool that needs one fails with an error that says to
-  pass `database`. The API key still decides which databases a call can reach.
-- The `401` text names `https://dashboard.hydradb.com`, and the OAuth
-  `resource_documentation` link is `https://docs.hydradb.com/plugins/mcp`.
 
 ## [1.11.1] - 2026-12-03
 
