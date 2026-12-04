@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `hydradb_relations` with a small `limit` no longer stops early (OSS-120). When
+  many relations share one timestamp, the API can return a page with no cursor.
+  The tool now asks again with a larger limit (up to 200) to get a cursor.
+  `has_more` is now true whenever more relations exist, as the text says;
+  `next_cursor` is null when the rest cannot be paged.
+
 ## [1.11.0] - 2026-12-03
 
 ### Added

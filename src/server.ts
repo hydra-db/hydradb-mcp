@@ -2228,12 +2228,12 @@ export function createHydraDBServer(
 
 		const limit = args.limit ?? RELATIONS_DEFAULT_LIMIT;
 
-		const res = toRelationList(
+		const read = async (pageLimit: number) => toRelationList(
 			await hydra.context.relations(
 				{
 					id: args.id,
 					kind: args.kind,
-					limit,
+					limit: pageLimit,
 					cursor: args.cursor,
 					acl: args.acl,
 					database: args.database,
@@ -2243,13 +2243,26 @@ export function createHydraDBServer(
 			),
 		);
 
+		// OSS-120: the API keeps relations that share one timestamp on one page.
+		// When such a group runs past what it read, the API returns the page
+		// truncated with no cursor, and the rest of the graph cannot be reached.
+		// A larger limit reads past the group and gets a cursor, so ask again.
+		let pageLimit = limit;
+		let res = await read(pageLimit);
+
+		while (res.is_truncated && res.next_cursor == null && res.relations.length >= pageLimit && pageLimit < RELATIONS_MAX_LIMIT) {
+			pageLimit = Math.min(pageLimit * 4, RELATIONS_MAX_LIMIT);
+			res = await read(pageLimit);
+		}
+
 		const resolvedScope = singleScope(args);
 
 		const subject = args.id != null ? args.id : "this collection";
 
-		// The server pages by timestamp: a truncated page always carries the
+		// The server pages by timestamp: a truncated page normally carries the
 		// cursor that continues it. Truncated without one cannot be continued,
-		// and saying "more exist" with no way to reach them is still the truth.
+		// but more relations still exist, so `has_more` says so (as the text
+		// does) and only `next_cursor` is null.
 		const hasMoreRelations = res.is_truncated && res.next_cursor != null;
 
 		const relations = res.relations.map((r) => ({
@@ -2269,7 +2282,7 @@ export function createHydraDBServer(
 			shown: relations.length,
 			structural_link_count: res.structural_count,
 			structural_truncated: res.structural_truncated,
-			has_more: hasMoreRelations,
+			has_more: res.is_truncated,
 			next_cursor: hasMoreRelations ? res.next_cursor : null,
 			next_args: hasMoreRelations ? { ...args, limit, cursor: res.next_cursor } : undefined,
 		};
@@ -2291,11 +2304,17 @@ export function createHydraDBServer(
 				(r.evidence ? `\n   “${r.evidence}”` : ""),
 		);
 
-		const tail = hasMoreRelations
+		// A page holds every relation that shares its oldest timestamp, so it
+		// can be longer than `limit`.
+		const tied = relations.length > limit
+			? `This page has more than limit=${limit} relations: relations with the same timestamp are always on the same page. `
+			: "";
+
+		const tail = tied + (hasMoreRelations
 			? `More relations exist: pass cursor=${res.next_cursor} for the next page.`
 			: res.is_truncated
 				? `More relations exist, but the server returned no cursor to continue; raise \`limit\` or pass an \`id\` to narrow.`
-				: "That is all of them.";
+				: "That is all of them.");
 
 		return structuredResult(
 			`${relations.length} relation${relations.length === 1 ? "" : "s"} for ${subject}:\n${scopeText(resolvedScope)}\n\n` +
