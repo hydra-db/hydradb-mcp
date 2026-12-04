@@ -458,6 +458,15 @@ function header(headers: RequestHeaders | undefined, name: string): string | und
 export interface ToolFailure {
 	type: string;
 	status?: number;
+	/** HydraDB's `error.code` from the response body, when it sent one. */
+	code?: string;
+}
+
+/** The `error.code` of a HydraDB error body (`{ error: { code, message } }`), never the message. */
+function errorCode(error: HydraWrapperError): string | undefined {
+	const parsed = z.object({ error: z.object({ code: z.string() }) }).safeParse(error.body);
+
+	return parsed.success ? parsed.data.error.code : undefined;
 }
 
 export function failureType(raw: Error | undefined, budget: AbortSignal | undefined): ToolFailure {
@@ -470,13 +479,16 @@ export function failureType(raw: Error | undefined, budget: AbortSignal | undefi
 
 		if (status == null) return { type: "unreachable" };
 
-		if (status === 401 || status === 403) return { type: "permission", status };
+		const code = errorCode(raw);
+		const withCode = (type: string): ToolFailure => (code != null ? { type, status, code } : { type, status });
 
-		if (status === 408) return { type: "timeout", status };
+		if (status === 401 || status === 403) return withCode("permission");
 
-		if (status === 429) return { type: "rate_limited", status };
+		if (status === 408) return withCode("timeout");
 
-		return { type: status < 500 ? "api_4xx" : "api_5xx", status };
+		if (status === 429) return withCode("rate_limited");
+
+		return withCode(status < 500 ? "api_4xx" : "api_5xx");
 	}
 
 	if (raw instanceof z.ZodError) return { type: "validation" };
@@ -3971,6 +3983,7 @@ export function createHydraDBServer(
 				durationMs: performance.now() - started,
 				errorType: failure?.type,
 				errorStatus: failure?.status,
+				errorCode: failure?.code,
 				clientName: client?.name,
 				clientVersion: client?.version,
 				protocolVersion: header(headers, "mcp-protocol-version"),

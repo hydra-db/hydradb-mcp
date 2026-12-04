@@ -9,16 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Tools now refuse arguments they do not take. Before, the server dropped an
-  unknown argument and ran the call without it, although `tools/list` says
-  `additionalProperties: false`. For example, `acl` on a text ingest was dropped,
-  so a note the caller meant to keep private was readable by every principal.
-  The error names the unknown key and lists the accepted ones. For `acl` on an
-  ingest, it points to `app_knowledge` items, and warns that `hydradb_update`
-  with `acl` after an ingest leaves the item readable until the update completes.
-- The `hydradb_feedback` description named `ground_truth.answer` and
-  `ground_truth.source_ids`. The real arguments are `ground_truth_answer` and
-  `ground_truth_source_ids`.
+- Tool-call analytics on the HTTP server (OSS-126). Calls from one client
+  connection now share one `$session_id`, which changes after 30 minutes with
+  no calls. Before, each call was its own session. The connection is a
+  one-way hash of the API key and the client's `Mcp-Session-Id`, or of its IP
+  address and `User-Agent`. Replicas pick the same id for a client without
+  shared state. Each call now has the client name and version from that
+  connection's `initialize` request. A failed call now has HydraDB's error
+  code in `hydradb_error_code` (for example `DATABASE_NOT_FOUND`), never the
+  message.
 
 ## [1.11.1] - 2026-12-03
 

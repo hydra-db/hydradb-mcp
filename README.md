@@ -1019,11 +1019,12 @@ For stdio, set the variables in the `env` block of your client's server config:
 | `$mcp_is_error` | `true` when the call failed |
 | `$mcp_error_type` | Failed calls only. One class: `api_4xx`, `api_5xx`, `permission`, `rate_limited`, `timeout`, `cancelled`, `unreachable`, `validation`, `tool_error`, `shutting_down`, or the error's class name (for example `Error`) |
 | `$mcp_error_status` | Failed calls only, when HydraDB answered: the HTTP status |
-| `$mcp_client_name`, `$mcp_client_version` | The client's name and version from the MCP `initialize` request (stdio) |
+| `hydradb_error_code` | Failed calls only, when HydraDB sent one: its error code, for example `NOT_FOUND` or `DATABASE_NOT_FOUND`. Never the error message |
+| `$mcp_client_name`, `$mcp_client_version` | The client's name and version from the MCP `initialize` request. On HTTP, the server keeps them for the later calls of the same client connection (see `$session_id`) |
 | `$mcp_client_user_agent`, `$mcp_vendor_client`, `$mcp_protocol_version` | HTTP only: the `User-Agent`, `X-Anthropic-Client` and `MCP-Protocol-Version` headers, cut to 256 characters |
 | `$mcp_server_name`, `$mcp_server_version`, `$lib`, `$lib_version` | `hydradb-mcp` and its version |
 | `hydradb_transport` | `stdio` or `http` |
-| `$session_id` | A random id. On stdio it changes after 30 minutes with no calls; on HTTP each call has its own |
+| `$session_id` | An id that changes after 30 minutes with no calls. On stdio it is random. On HTTP it is one per client connection: a one-way hash of the API key and the client's `Mcp-Session-Id`, or of its IP address and `User-Agent` when it sends none, and the 30-minute window the session starts in. The IP address and the raw `Mcp-Session-Id` are never sent; the `User-Agent` is sent on its own as `$mcp_client_user_agent` |
 | `$mcp_source`, `$geoip_disable` | `posthog_mcp_analytics` (PostHog needs it), and `true` (no location lookup from the sender's IP address) |
 
 The event's `distinct_id` is the session id on stdio. On the HTTP server it is
