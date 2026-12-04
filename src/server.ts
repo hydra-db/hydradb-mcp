@@ -2669,14 +2669,40 @@ export function createHydraDBServer(
 	}, signal?: AbortSignal): Promise<ToolResult> {
 		logger.debug(`${TOOL_NAMES.INSPECT}: ${args.source_id}`);
 
-		const res = await hydra.context.inspect({
-			id: args.source_id,
-			mode: args.mode ?? "content",
-			expirySeconds: args.expiry_seconds,
-			acl: args.acl,
-			database: args.database,
-			collection: args.collection,
-		}, { signal });
+		let res: Awaited<ReturnType<typeof hydra.context.inspect>>;
+
+		try {
+			res = await hydra.context.inspect({
+				id: args.source_id,
+				mode: args.mode ?? "content",
+				expirySeconds: args.expiry_seconds,
+				acl: args.acl,
+				database: args.database,
+				collection: args.collection,
+			}, { signal });
+		} catch (error) {
+			// The API's 404 says only "verify the id", and agents retried the same
+			// id many times on it. Add where valid ids come from. The status and the
+			// server's message stay, so analytics still counts the call as a 4xx.
+			if (!(error instanceof HydraWrapperError) || error.status !== 404) throw error;
+
+			// A missing database is also a 404. The id is not the problem then,
+			// and its own message already says what to do.
+			if (/\bDATABASE_NOT_FOUND\b/.test(error.message)) throw error;
+
+			// Report the scope actually searched: an omitted collection falls back
+			// to the configured one, not to the whole database.
+			const scope = singleScope(args);
+
+			throw new HydraWrapperError(
+				`${error.message}\n\nNo source with id "${args.source_id}". ${scopeText(scope)} Repeating this id in this scope will fail again. ` +
+				`Take an id from ${TOOL_NAMES.LIST}, ${TOOL_NAMES.QUERY}, or ${TOOL_NAMES.SUBGRAPH} results and inspect it in the scope those results show ` +
+				`(copy a result's inspect_args when it has them). Rows from ${TOOL_NAMES.GRAPH_QUERY} are graph nodes, not sources. ` +
+				"If the source is in another collection, pass that collection.",
+				error.path,
+				{ status: 404, body: error.body, cause: error, headers: error.headers },
+			);
+		}
 
 		// Soft failure: return a normal (non-error) text result, matching v1.
 		if (!res.success || res.error) {
