@@ -462,7 +462,7 @@ const ACL_SCENARIOS: Scenario[] = [
 		tools: ["hydradb_list"],
 		async run({ call, run: r }) {
 			requireIndexed(...ACL_IDS);
-			const server = await startHttp(r.cfg.entry, { HYDRADB_BASE_URL: r.cfg.baseUrl });
+			const server = await startHttp(r.cfg.entry, { HYDRADB_BASE_URL: r.cfg.baseUrl, HYDRADB_MCP_CONNECTOR_TOOLS: "1" });
 
 			try {
 				const http = await connectHttp(server.url, { Authorization: `Bearer ${r.cfg.apiKey}`, "X-HydraDB-Database": r.database });
@@ -1423,7 +1423,7 @@ const SCENARIOS: Scenario[] = [
 		async run({ call, run: r }) {
 			requireIndexed("e2e-k-titled", "e2e-k-wide");
 			const collection = await defaultCollection(call);
-			const server = await startHttp(r.cfg.entry, { HYDRADB_BASE_URL: r.cfg.baseUrl });
+			const server = await startHttp(r.cfg.entry, { HYDRADB_BASE_URL: r.cfg.baseUrl, HYDRADB_MCP_CONNECTOR_TOOLS: "1" });
 
 			try {
 				const http = await connectHttp(server.url, { Authorization: `Bearer ${r.cfg.apiKey}`, "X-HydraDB-Database": r.database });
