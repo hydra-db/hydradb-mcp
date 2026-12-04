@@ -1011,7 +1011,7 @@ For stdio, set the variables in the `env` block of your client's server config:
 | `$mcp_client_user_agent`, `$mcp_vendor_client`, `$mcp_protocol_version` | HTTP only: the `User-Agent`, `X-Anthropic-Client` and `MCP-Protocol-Version` headers, cut to 256 characters |
 | `$mcp_server_name`, `$mcp_server_version`, `$lib`, `$lib_version` | `hydradb-mcp` and its version |
 | `hydradb_transport` | `stdio` or `http` |
-| `$session_id` | An id that changes after 30 minutes with no calls. On stdio it is random. On HTTP it is one per client connection: a one-way hash of the API key and the client's `Mcp-Session-Id`, or of its IP address and `User-Agent` when it sends none, and the 30-minute window the session starts in. The address and the header values are never sent |
+| `$session_id` | An id that changes after 30 minutes with no calls. On stdio it is random. On HTTP it is one per client connection: a one-way hash of the API key and the client's `Mcp-Session-Id`, or of its IP address and `User-Agent` when it sends none, and the 30-minute window the session starts in. The IP address and the raw `Mcp-Session-Id` are never sent; the `User-Agent` is sent on its own as `$mcp_client_user_agent` |
 | `$mcp_source`, `$geoip_disable` | `posthog_mcp_analytics` (PostHog needs it), and `true` (no location lookup from the sender's IP address) |
 
 The event's `distinct_id` is the session id on stdio. On the HTTP server it is
