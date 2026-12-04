@@ -14,11 +14,14 @@
  *   - POST /mcp with no credentials is refused (401);
  *   - POST /mcp with credential headers completes the MCP handshake and lists
  *     its tools (tools/list is answered locally by the server).
+ *
+ * Arguments, when given, replace the entry: `node scripts/smoke-http.mjs
+ * dist/cli.js http` checks the package command `hydradb-mcp http`.
  */
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 
-const ENTRY = "dist/http.js";
+const [ENTRY = "dist/http.js", ...ENTRY_ARGS] = process.argv.slice(2);
 const PORT = 8137;
 const BASE = `http://127.0.0.1:${PORT}`;
 const TIMEOUT_MS = 15_000;
@@ -30,7 +33,7 @@ function fail(message) {
 
 if (!existsSync(ENTRY)) fail(`${ENTRY} does not exist — was the build run?`);
 
-const child = spawn("node", [ENTRY], {
+const child = spawn(process.execPath, [ENTRY, ...ENTRY_ARGS], {
 	// Strip any tenant credentials from the child's environment. The
 	// unauthenticated-`/mcp` check asserts a 401, which only holds when the
 	// server has NO ambient account to fall back to — and this script is run by
@@ -125,7 +128,7 @@ try {
 	}
 
 	console.error(
-		`[smoke-http] OK: ${ENTRY} listens on ${BASE} (serving / and /mcp), refuses anonymous calls (401), ` +
+		`[smoke-http] OK: ${[ENTRY, ...ENTRY_ARGS].join(" ")} listens on ${BASE} (serving / and /mcp), refuses anonymous calls (401), ` +
 			`and advertises ${tools.length} tool(s): ${tools.map((t) => t.name).join(", ")}`,
 	);
 	stop(0);

@@ -29,6 +29,7 @@ import express, { type Express } from "express";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
 
+import { isEntryPoint } from "./entrypoint.js";
 import { HydraDB, type HydraConfig, apiKeyId } from "./hydra/index.js";
 import {
 	buildAllowedHosts,
@@ -683,15 +684,11 @@ export function startHttpServer(): void {
 }
 
 // Only auto-start when run as a script, so tests can import `createHttpApp`
-// without binding a port. Covers `node dist/http.js`, `tsx src/http.ts`, and
-// the Docker entrypoint. A bin link has a different path in argv[1] and does
-// not match, so the package command goes through src/cli.ts instead.
-const invokedAsScript =
-	import.meta.url === `file://${process.argv[1]}` ||
-	process.argv[1]?.endsWith("/http.js") ||
-	process.argv[1]?.endsWith("/http.ts");
-
-if (invokedAsScript) startHttpServer();
+// without binding a port. Covers `node dist/http.js` (and `node dist\http.js`
+// on Windows), `tsx src/http.ts`, and the Docker entrypoint. The package
+// command `hydradb-mcp http` runs src/cli.ts, which does not match and calls
+// `startHttpServer` itself.
+if (isEntryPoint(import.meta.url, process.argv[1])) startHttpServer();
 
 // Re-exported so callers importing the HTTP entry point get the config helpers
 // from one place.

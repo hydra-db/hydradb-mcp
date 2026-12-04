@@ -91,6 +91,60 @@ jobs:
       - name: Run unit tests
         run: npm test
 
+  # Windows paths use backslashes and a drive letter. The HTTP server's
+  # run-as-script check once compared them as strings, so `node dist\http.js`
+  # exited at once with no listener (OSS-92). Linux CI cannot see that, so
+  # this job starts each entry on a real Windows runner.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        node-version: ["20", "22"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build package
+        run: npm run build
+
+      - name: Smoke-test the stdio server
+        run: npm run smoke
+
+      - name: Smoke-test the HTTP server (node dist/http.js)
+        run: npm run smoke:http
+
+      - name: Smoke-test the package command (hydradb-mcp http)
+        run: node scripts/smoke-http.mjs dist/cli.js http
+
+      # The exact command the README gives Windows users, with a backslash.
+      - name: Start node dist\http.js and call /health
+        shell: pwsh
+        run: |
+          $env:PORT = "8138"
+          $server = Start-Process -FilePath node -ArgumentList "dist\http.js" -PassThru -NoNewWindow
+          $ok = $false
+          for ($i = 0; $i -lt 50 -and -not $ok; $i++) {
+            try {
+              $health = Invoke-RestMethod -Uri "http://127.0.0.1:8138/health" -TimeoutSec 2
+              $ok = $health.status -eq "ok"
+            } catch {}
+            if (-not $ok) { Start-Sleep -Milliseconds 200 }
+          }
+          Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
+          if (-not $ok) { Write-Error "node dist\http.js never answered /health"; exit 1 }
+          Write-Output "node dist\http.js answered /health with status ok"
+
+      - name: Run the entry-point unit tests
+        run: npx tsx --test tests/entrypoint.test.ts
+
   dco-check:
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request'

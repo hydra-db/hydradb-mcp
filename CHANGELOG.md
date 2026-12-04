@@ -7,22 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.11.1] - 2026-12-03
+
+### Fixed
+
+- The HTTP server starts on Windows. `node dist\http.js` and
+  `npm run start:http` exited at once with no output and no listener, because
+  the run-as-script check compared a file URL with a Windows path as strings.
+  The check now compares file paths. A `windows-latest` CI job starts
+  `node dist\http.js` and `node dist/cli.js http` and calls `GET /health`.
+  The same fix starts the server when `dist/http.js` is run through a
+  symbolic link.
+- A tool error from a 400 or 403 answer keeps the API request id, for
+  example `(request_id: req_…)`. The SDK renames `meta.request_id` to
+  `meta.requestId` on these answers, and the error text read only the first
+  name. Support needs this id to find the request.
+
 ### Changed
 
-- `tools/list` is smaller (OSS-122). With an org that has no connector it went
-  from 39 tools and 102,809 bytes to 26 tools and about 78.6 KB. The 13
-  connector tools that act on an existing connector are listed only when the org
-  has one (`HYDRADB_MCP_CONNECTOR_TOOLS=1` lists them always); they stay
-  callable. The long `database`, `collection` and `acl` texts are in the server
-  instructions once, under SHARED PARAMETERS, instead of on every tool. The
-  `$schema` line is gone from each listed schema, and some `hydradb_query` and
-  `hydradb_list` texts are shorter.
-- The hosted server accepts a connection without `X-HydraDB-Database` (OSS-123).
-  `hydradb_databases`, `hydradb_database_create` and the connector tools work
-  without a database. A tool that needs one fails with an error that says to
-  pass `database`. The API key still decides which databases a call can reach.
-- The `401` text names `https://dashboard.hydradb.com`, and the OAuth
-  `resource_documentation` link is `https://docs.hydradb.com/plugins/mcp`.
+- README: Claude Code setup with an API key, config file paths for macOS and
+  Windows, PowerShell commands for the HTTP server, where each client writes
+  its MCP log, Windows and macOS `npx` notes, and what the two Docker startup
+  warnings mean. `is_markdown` is marked memory only, and the `.md` added to a
+  knowledge title is documented.
+- `package.json` has `repository`, `homepage` and `bugs`, so the npm page
+  links to GitHub.
 
 ## [1.11.0] - 2026-12-03
 
