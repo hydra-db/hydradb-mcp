@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Tool-call analytics on the HTTP server (OSS-126). Calls from one client
+  connection now share one `$session_id`, which changes after 30 minutes with
+  no calls. Before, each call was its own session. The connection is a
+  one-way hash of the API key and the client's `Mcp-Session-Id`, or of its IP
+  address and `User-Agent`. Replicas pick the same id for a client without
+  shared state. Each call now has the client name and version from that
+  connection's `initialize` request. A failed call now has HydraDB's error
+  code in `hydradb_error_code` (for example `DATABASE_NOT_FOUND`), never the
+  message.
+
 ## [1.11.1] - 2026-12-03
 
 ### Fixed

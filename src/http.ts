@@ -114,6 +114,27 @@ function cancelScope(apiKey: string, oauthUserId: string | undefined, sessionId:
 		.digest("hex");
 }
 
+/**
+ * Which client connection a request belongs to, for analytics sessions: the
+ * credential plus the client's `Mcp-Session-Id`, or, as this stateless server
+ * issues none, the client address and user agent. Only this one-way hash
+ * leaves the process, never the address or the key.
+ */
+function telemetryConnection(apiKey: string, oauthUserId: string | undefined, req: express.Request): string {
+	const sessionId = req.header("mcp-session-id");
+	const client = sessionId ? `session:${sessionId}` : `address:${req.ip ?? ""}\u0000${req.header("user-agent") ?? ""}`;
+
+	return createHash("sha256")
+		.update(["hydradb-mcp-telemetry", apiKey, oauthUserId ?? "", client].join("\u0000"))
+		.digest("hex");
+}
+
+/** An `initialize` request's client, as the MCP spec defines it. */
+const initializeRequest = z.object({
+	method: z.literal("initialize"),
+	params: z.object({ clientInfo: z.object({ name: z.string(), version: z.string().optional() }) }),
+});
+
 /** A `notifications/cancelled` message, as the MCP spec defines it. */
 const cancelNotification = z.object({
 	method: z.literal("notifications/cancelled"),
@@ -448,8 +469,17 @@ export function createHttpApp(config: HttpServerConfig, telemetry?: Telemetry): 
 			const hydra = new HydraDB(hydraConfig);
 			const scope = cancelScope(creds.apiKey, oauthUserId, req.header("mcp-session-id"));
 
-			const cancels = jsonRpcBody
-				.parse(req.body)
+			const connection = telemetry ? telemetryConnection(creds.apiKey, oauthUserId, req) : undefined;
+			const messages = jsonRpcBody.parse(req.body);
+
+			// Keep the client an `initialize` names, for the later calls on its connection.
+			for (const message of messages) {
+				const parsed = initializeRequest.safeParse(message);
+
+				if (telemetry && connection && parsed.success) telemetry.rememberClient(connection, parsed.data.params.clientInfo);
+			}
+
+			const cancels = messages
 				.flatMap((message) => {
 					const parsed = cancelNotification.safeParse(message);
 
@@ -460,7 +490,7 @@ export function createHttpApp(config: HttpServerConfig, telemetry?: Telemetry): 
 
 			const server = createHydraDBServer(hydra, creds.graph, {
 				cancelScope: scope,
-				onToolCall: telemetry ? (call) => telemetry.captureToolCall(call, creds.apiKey) : undefined,
+				onToolCall: telemetry ? (call) => telemetry.captureToolCall(call, creds.apiKey, connection) : undefined,
 			});
 
 			// Stateless: this pair serves exactly this request and is discarded when
