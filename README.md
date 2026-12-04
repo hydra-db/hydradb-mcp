@@ -4,7 +4,7 @@ MCP (Model Context Protocol) server for [Hydra DB](https://hydradb.com), the sta
 
 Run it two ways, same tools either way:
 
-- **Local (stdio)** — each client starts the server with `npx -y @hydradb/mcp`. No server to operate; credentials live in the client's config. This is the default and everything below the [Configuration](#configuration) section documents it.
+- **Local (stdio)** — each client starts the server with `npx -y @hydradb/mcp@latest`. No server to operate; credentials live in the client's config. This is the default and everything below the [Configuration](#configuration) section documents it.
 - **Remote (HTTP)** — one hosted process behind a URL like `https://mcp.hydradb.com` that many clients point at, with nothing to install. See [**Remote / hosted server**](#remote--hosted-server).
 
 Upgrading from 1.9.x or older? See [Upgrading from 1.9.x or older](#upgrading-from-19x-or-older).
@@ -260,11 +260,11 @@ items and sends one API request. Batch text has an 8 MiB total UTF-8 limit.
 | `app_knowledge` | array | No\* | Batch of 1 to 100 structured app records with `kind`, `fields`, and optional ACL data; split databases only |
 | `file` | object | No\* | A PDF, Word, PowerPoint, spreadsheet, image or text file, ingested as knowledge. See below |
 | `kind` | string | No | `memory` (default) or `knowledge` for a document |
-| `title` | string | No | Label shown in later search results — always set it |
+| `title` | string | No | Label shown in later search results — always set it. For `kind: knowledge`, the title is stored as the document's file name, so `.md` is added when it does not end in `.md` |
 | `source_id` | string | No | Identifier for this entry. **Reusing one REPLACES what is stored under it** |
 | `overwrite` | boolean | No | Allow that replacement (default: true) |
 | `infer` | boolean | No | Extract insights and graph entities (default: true) |
-| `is_markdown` | boolean | No | Chunk on markdown structure (default: false) |
+| `is_markdown` | boolean | No | Memory only. Chunk on markdown structure (default: false). A `kind: knowledge` call with this field is refused |
 | `metadata` | object | No | Key/value metadata, matchable later via `metadata_filters` |
 | `additional_metadata` | object | No | Free-form fields stored with the item; supported on memory and knowledge |
 | `custom_instructions` | string | No | Memory extraction guidance, up to 4000 characters; replaces the MCP default and requires inference |
@@ -543,6 +543,12 @@ Checks whether ingested sources have finished indexing.
 1. Get your Hydra DB API Key from [Hydra DB](https://app.hydradb.com)
 2. Get your database name from the Hydra DB dashboard
 
+The client configs below start the server with `npx -y @hydradb/mcp@latest`.
+The bare `@hydradb/mcp` also works, but it runs a global copy when you have
+one installed. Node.js 18 or later must be on the client's `PATH`. On Windows
+and macOS, see [Troubleshooting](#troubleshooting) if the client cannot find
+`npx`.
+
 ### Environment Variables
 
 | Variable             | Description                          | Default                   |
@@ -590,7 +596,32 @@ The legacy `HYDRA_DB_*` names — `HYDRA_DB_API_KEY`, `HYDRA_DB_TENANT_ID`,
 honoured as **deprecated aliases** (canonical wins when both are set; using an
 alias prints a one-time warning naming its replacement).
 
+### Claude Code
+
+Run this once in a terminal. Replace the two values with your own:
+
+```bash
+claude mcp add hydradb -e HYDRADB_API_KEY=your-api-key -e HYDRADB_DATABASE=your-database -- npx -y @hydradb/mcp@latest
+```
+
+Put the name `hydradb` before the `-e` options. The command adds the server
+for the current project, on this machine only. Add `--scope user` after
+`hydradb` to use it in every project. Do not use `--scope project`: it writes
+your key to `.mcp.json`, a file that is shared through the repository. Run
+`claude mcp list` to check that it connects. The key is in your shell history,
+and in the process list while the command runs. On a shared machine, add the
+server to the config file in a text editor instead.
+
 ### Claude Desktop
+
+Open Settings > Developer > Edit Config, or edit the file directly:
+
+| OS | Config file |
+| --- | --- |
+| macOS | `~/Library/Application Support/Claude/claude_desktop_config.json` |
+| Windows | `%APPDATA%\Claude\claude_desktop_config.json` |
+
+Add this, then quit and restart Claude Desktop:
 
 ```json
 {
@@ -609,10 +640,12 @@ alias prints a one-time warning naming its replacement).
 
 ### Cursor & Windsurf
 
-| Client   | Config File                             |
-| -------- | --------------------------------------- |
-| Cursor   | `~/.cursor/mcp.json`                  |
-| Windsurf | `~/.codeium/windsurf/mcp_config.json` |
+| Client   | Config file (macOS, Linux)            | Config file (Windows)                              |
+| -------- | ------------------------------------- | -------------------------------------------------- |
+| Cursor   | `~/.cursor/mcp.json`                  | `%USERPROFILE%\.cursor\mcp.json`                    |
+| Windsurf | `~/.codeium/windsurf/mcp_config.json` | `%USERPROFILE%\.codeium\windsurf\mcp_config.json` |
+
+Cursor also reads `.cursor/mcp.json` in a project folder.
 
 ```json
 {
@@ -785,6 +818,26 @@ Replace `mcp.example.com` with the hostname (and port, if not 80 or 443) that
 your clients use to reach your server. `hydradb-mcp http` is the same command
 after `npm install -g @hydradb/mcp@latest`.
 
+**Windows (PowerShell):** set the variables first, then start the server. They
+stay set for the rest of the PowerShell session, so the multi-tenant example
+removes the key first. If it stays set, every request with no `Authorization`
+header runs under that key.
+
+```powershell
+# Single-tenant
+$env:HYDRADB_API_KEY = "your-key"; $env:HYDRADB_DATABASE = "your-database"
+npx -y @hydradb/mcp http
+# Multi-tenant
+Remove-Item Env:HYDRADB_API_KEY, Env:HYDRADB_DATABASE, Env:HYDRA_DB_API_KEY, Env:HYDRA_DB_TENANT_ID -ErrorAction SilentlyContinue
+$env:BIND_ADDRESS = "0.0.0.0"; $env:ALLOWED_HOSTS = "mcp.example.com"
+npx -y @hydradb/mcp http
+```
+
+From a clone, use `npm run start:http` or `node dist\http.js` in place of
+`npx -y @hydradb/mcp http`. Use 1.11.1 or later on Windows: in earlier versions,
+`node dist\http.js` and `npm run start:http` exit at once and start no server.
+CI starts the HTTP server on Windows for every change.
+
 **From a clone:**
 
 ```bash
@@ -797,6 +850,10 @@ BIND_ADDRESS=0.0.0.0 ALLOWED_HOSTS=mcp.example.com npm run start:http
 
 **Docker:**
 
+The image is built from the files in your clone, so it is the version you have
+checked out, which can be newer than the npm release. These commands are one
+line each, so they also work in PowerShell.
+
 ```bash
 docker build -t hydradb-mcp .
 # Single-tenant
@@ -806,6 +863,8 @@ docker run -p 8080:8080 -e ALLOWED_HOSTS=mcp.example.com hydradb-mcp
 ```
 
 The primary MCP endpoint is `/` (with `/mcp` supported as an alias); `GET /health` is an unauthenticated liveness probe.
+The startup log shows the port inside the container (`8080`), not the host port
+you mapped.
 The image binds `0.0.0.0` inside the container (the host controls exposure with
 `-p`) and runs as an unprivileged user. If you map a different host port, for
 example `-p 9000:8080`, add `-e ALLOWED_HOSTS=localhost:9000`. Otherwise the
@@ -815,6 +874,13 @@ also logs each refused `Host` once, at every log level (up to 100 values). An
 `ALLOWED_HOSTS` entry is an exact host or host:port, not a URL: the server warns
 at startup about an entry with a scheme (`https://`), a path, a wildcard (`*`)
 or a range (`10.0.0.0/8`), because it never matches.
+
+Because the image binds `0.0.0.0`, the server always prints
+`WARNING: BIND_ADDRESS=0.0.0.0 exposes the server on all network interfaces`.
+The single-tenant command also prints `WARNING: HYDRADB_API_KEY is set while
+binding publicly`: every request with no `Authorization` header runs under that
+key. Both are expected when only you can reach the port. Before you expose it
+to other people, use the multi-tenant form and read [Security](#security).
 
 ### Sign in with HydraDB (OAuth)
 
@@ -890,7 +956,7 @@ also apply — as the single-tenant default and as operator settings.
 ### Security
 
 The defaults are safe for local use and must be widened deliberately for a
-public deployment — see [SECURITY.md](SECURITY.md):
+public deployment — see [SECURITY.md](https://github.com/hydra-db/hydradb-mcp/blob/main/SECURITY.md):
 
 - **Bind loopback by default.** `BIND_ADDRESS` stays `127.0.0.1` until you set
   otherwise; `0.0.0.0` exposes the server on every interface and logs a warning.
@@ -1021,6 +1087,13 @@ RUN_LIVE_TESTS=true HYDRADB_API_KEY=your-key HYDRADB_DATABASE=your-database npm 
 
 ## Troubleshooting
 
+- **The client shows only "Server disconnected" or "failed"**: the reason is in the client's MCP log.
+  - Claude Desktop: `~/Library/Logs/Claude/mcp-server-hydradb.log` (macOS) or `%APPDATA%\Claude\logs\mcp-server-hydradb.log` (Windows).
+  - Claude Code: run `claude mcp list`, or start `claude --debug`.
+  - Cursor: View > Output, then select "MCP Logs".
+  - VS Code: run the command "MCP: List Servers", select `hydradb`, then "Show Output".
+- **Windows: the client cannot start `npx`** (`spawn npx ENOENT`): on Windows `npx` is a `.cmd` file, which some clients cannot start directly. Use `"command": "cmd"` and `"args": ["/c", "npx", "-y", "@hydradb/mcp@latest"]`. Do not use a `^` range in this form: `cmd` removes the `^`, so `@^1.1.0` installs exactly 1.1.0. Node.js installed only inside WSL is not visible to Windows apps; install Node.js for Windows.
+- **macOS: `spawn npx ENOENT` with nvm, fnm or asdf**: an app started from the Dock does not get your shell's `PATH`. `npx` also needs `node` on `PATH`, so a full path to `npx` alone is not enough. Run `dirname "$(which node)"` in your terminal, then add that folder to `PATH` in the server's `env`, for example `"PATH": "/Users/you/.nvm/versions/node/v22.12.0/bin:/usr/bin:/bin"`.
 - **API Key Issues**: Ensure `HYDRADB_API_KEY` is set correctly
 - **Connection Errors**: Check your internet connection and API key validity
 - **Tool Not Found**: Make sure the package is installed and the command path is correct
