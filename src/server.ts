@@ -38,6 +38,7 @@ import type {
 	UpdateContextParams,
 } from "./hydra/index.js";
 import { logger } from "./logger.js";
+import type { ToolCall } from "./telemetry.js";
 import { type TableInspectionReports, recordTypeReportSchema, recordTypeSchema, renderTableQuery, tableExtractionSchema, tableQuerySchema } from "./record-type.js";
 import { ALIAS_REPLACEMENTS, CONNECTOR_TOOL_NAMES, type DATABASE_TOOL_NAMES, DEPRECATED_TOOL_NAMES, TOOL_NAMES } from "./tool-names.js";
 import type { IngestItemOutcome, IngestOutcome, IngestRejectedItem, MemoryResultItem } from "./types.js";
@@ -367,6 +368,57 @@ export interface ServerOptions {
 	 * machine. On the hosted server a path would name a file on the SERVER.
 	 */
 	localFiles?: boolean;
+	/**
+	 * Told once per finished tool call: the tool's name, timing and a bounded
+	 * failure class. Never the arguments, the result or an error message. A
+	 * throw from it is swallowed; it must not wait on anything.
+	 */
+	onToolCall?: (call: ToolCall) => void;
+}
+
+type RequestHeaders = Record<string, string | string[] | undefined>;
+
+function header(headers: RequestHeaders | undefined, name: string): string | undefined {
+	const value = headers?.[name];
+
+	return Array.isArray(value) ? value[0] : value;
+}
+
+/**
+ * A failed call's class for analytics, in PostHog's suggested labels: never
+ * the message, which can carry user or provider text. `raw` is what the tool
+ * threw, before the redaction wrappers replaced it with a plain Error.
+ */
+export interface ToolFailure {
+	type: string;
+	status?: number;
+}
+
+export function failureType(raw: Error | undefined, budget: AbortSignal | undefined): ToolFailure {
+	if (budget?.aborted) return { type: budget.reason instanceof DeadlineExceeded ? "timeout" : "cancelled" };
+
+	if (budget == null && shuttingDown) return { type: "shutting_down" };
+
+	if (raw instanceof HydraWrapperError) {
+		const status = raw.status;
+
+		if (status == null) return { type: "unreachable" };
+
+		if (status === 401 || status === 403) return { type: "permission", status };
+
+		if (status === 408) return { type: "timeout", status };
+
+		if (status === 429) return { type: "rate_limited", status };
+
+		return { type: status < 500 ? "api_4xx" : "api_5xx", status };
+	}
+
+	if (raw instanceof z.ZodError) return { type: "validation" };
+
+	// The error's class name (bounded: our own classes), as PostHog suggests when no label fits.
+	const name = raw?.name ?? "";
+
+	return { type: /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(name) ? name : "internal" };
 }
 
 /**
@@ -3619,7 +3671,42 @@ export function createHydraDBServer(
 	// --- Registration helper ---
 
 	/** The part of the MCP request context the tool wrapper reads. */
-	type ToolExtra = { signal?: AbortSignal; requestId?: string | number };
+	type ToolExtra = {
+		signal?: AbortSignal;
+		requestId?: string | number;
+		requestInfo?: { headers?: RequestHeaders };
+	};
+
+	/** Hand one finished call to `options.onToolCall`; never throws. */
+	function reportToolCall(
+		tool: string,
+		startedAt: number,
+		started: number,
+		failure: ToolFailure | undefined,
+		extra: ToolExtra | undefined,
+	): void {
+		if (options.onToolCall == null) return;
+
+		try {
+			const client = server.server.getClientVersion();
+			const headers = extra?.requestInfo?.headers;
+
+			options.onToolCall({
+				tool,
+				startedAt,
+				durationMs: performance.now() - started,
+				errorType: failure?.type,
+				errorStatus: failure?.status,
+				clientName: client?.name,
+				clientVersion: client?.version,
+				protocolVersion: header(headers, "mcp-protocol-version"),
+				userAgent: header(headers, "user-agent"),
+				vendorClient: header(headers, "x-anthropic-client"),
+			});
+		} catch (error) {
+			logger.debug("tool call report failed", { error: error instanceof Error ? error.name : "unknown" });
+		}
+	}
 
 	/**
 	 * The last stop before a failure reaches the model: strip this connection's
@@ -3806,17 +3893,60 @@ export function createHydraDBServer(
 		const desc = TOOL_DESCRIPTIONS[name];
 		const isDeprecated = (DEPRECATED_TOOL_NAMES as readonly string[]).includes(name);
 
-		const counted = (
+		const counted = async (
 			args: Record<string, unknown>,
 			extra?: ToolExtra,
 		) => {
 			const isConnector = CONNECTOR_TOOL_NAMES.some((toolName) => toolName === name);
+			const startedAt = Date.now();
+			const started = performance.now();
+			let budget: AbortSignal | undefined;
+			let raw: Error | undefined;
+			let reported = false;
 
-			return trackInFlight(() => redactFailure(() => withCallBudget(extra, (signal) => {
-				const run = () => handler(args, { ...extra, signal });
+			const report = (failure: ToolFailure | undefined) => {
+				reported = true;
+				reportToolCall(name, startedAt, started, failure, extra);
+			};
 
-				return isConnector ? hideConnectorFailure(run, signal) : run();
-			})));
+			try {
+				// Report inside the tracked work, so a shutdown that waits for
+				// in-flight calls also waits for their analytics event.
+				return await trackInFlight(async () => {
+					let failure: ToolFailure | undefined;
+
+					try {
+						const answer = await redactFailure(() => withCallBudget(extra, (signal) => {
+							budget = signal;
+
+							// Keep what the tool threw: the wrappers below replace it with a plain Error.
+							const run = async () => {
+								try {
+									return await handler(args, { ...extra, signal });
+								} catch (error) {
+									if (error instanceof Error) raw = error;
+									throw error;
+								}
+							};
+
+							return isConnector ? hideConnectorFailure(run, signal) : run();
+						}));
+
+						if (answer.isError) failure = { type: "tool_error" };
+
+						return answer;
+					} catch (error) {
+						failure = failureType(raw ?? (error instanceof Error ? error : undefined), budget);
+						throw error;
+					} finally {
+						report(failure);
+					}
+				});
+			} catch (error) {
+				// Refused before the work ran (the server is shutting down).
+				if (!reported) report(failureType(error instanceof Error ? error : undefined, budget));
+				throw error;
+			}
 		};
 
 		const wrapped = isDeprecated

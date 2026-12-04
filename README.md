@@ -566,6 +566,7 @@ and macOS, see [Troubleshooting](#troubleshooting) if the client cannot find
 | `HYDRADB_MCP_CONNECTOR_TOOLS` | Register the connector tools (`0` withholds them) | *on* |
 | `HYDRADB_OAUTH_ISSUER` | Dashboard origin for connector completion links. In the HTTP server it is also one of the three [OAuth](#sign-in-with-hydradb-oauth) settings: OAuth turns on when all three are set, and the server warns at startup (OAuth stays off) when the other two are missing | `https://app.hydradb.com` for connector links |
 | `HYDRADB_MCP_DATABASE_TOOLS` | Register the database management tools (`0` withholds them) | *on* |
+| `HYDRADB_TELEMETRY` | `1` turns on [tool-call analytics](#telemetry) on stdio (it also needs `POSTHOG_PROJECT_TOKEN`); `0` turns them off everywhere | *off* on stdio |
 
 #### Timeouts, retries and cancellation
 
@@ -948,6 +949,8 @@ also apply — as the single-tenant default and as operator settings.
 | `ALLOWED_HOSTS` | Extra `Host` headers to accept (comma-separated hosts, not URLs; add the port when clients send one). `localhost`, `127.0.0.1` and `[::1]` are always allowed, with no port or with `PORT` | *(loopback only)* |
 | `ALLOWED_ORIGINS` | CORS origins for browser clients (comma-separated; `*` allows any) | *(none)* |
 | `TRUST_PROXY` | Express `trust proxy` when behind a reverse proxy: a hop count, `true`, or a subnet preset (`loopback`) | *off* |
+| `POSTHOG_PROJECT_TOKEN` | PostHog project token. When set, the HTTP server sends [tool-call analytics](#telemetry) | *(none: off)* |
+| `POSTHOG_HOST` | PostHog host, for example `https://eu.i.posthog.com` for EU Cloud | `https://us.i.posthog.com` |
 
 ### Security
 
@@ -964,6 +967,75 @@ public deployment — see [SECURITY.md](https://github.com/hydra-db/hydradb-mcp/
   `Origin` header) are unaffected.
 - **Terminate TLS in front.** Run the server behind a reverse proxy / load
   balancer that handles HTTPS; do not expose plain HTTP to the internet.
+
+## Telemetry
+
+The server can send one analytics event per tool call to
+[PostHog MCP Analytics](https://posthog.com/docs/mcp-analytics). The event is
+`$mcp_tool_call`, in the shape PostHog documents for servers that do not use
+its SDK. It goes to the PostHog project whose token you set.
+
+**When it is on**
+
+| Server | On when | Off when |
+| --- | --- | --- |
+| stdio (`npx -y @hydradb/mcp`, on your machine) | `HYDRADB_TELEMETRY=1` **and** `POSTHOG_PROJECT_TOKEN` are both set | Always by default. A token alone does not turn it on |
+| HTTP (`hydradb-mcp http`, the hosted server) | `POSTHOG_PROJECT_TOKEN` is set | The token is not set |
+
+`HYDRADB_TELEMETRY=0` or `DO_NOT_TRACK=1` turns it off on both servers.
+`POSTHOG_HOST` sets the host (default `https://us.i.posthog.com`; use
+`https://eu.i.posthog.com` for EU Cloud). It must be an `https` URL.
+
+For stdio, set the variables in the `env` block of your client's server config:
+
+```json
+"env": {
+  "HYDRADB_API_KEY": "your-api-key",
+  "HYDRADB_DATABASE": "your-database",
+  "HYDRADB_TELEMETRY": "1",
+  "POSTHOG_PROJECT_TOKEN": "phc_your_project_token"
+}
+```
+
+**What is sent**, for each finished tool call:
+
+| Property | Value |
+| --- | --- |
+| `$mcp_tool_name`, `$mcp_resource_name` | The tool's name, for example `hydradb_query` |
+| `$mcp_duration_ms` | How long the call took |
+| `$mcp_is_error` | `true` when the call failed |
+| `$mcp_error_type` | Failed calls only. One class: `api_4xx`, `api_5xx`, `permission`, `rate_limited`, `timeout`, `cancelled`, `unreachable`, `validation`, `tool_error`, `shutting_down`, or the error's class name (for example `Error`) |
+| `$mcp_error_status` | Failed calls only, when HydraDB answered: the HTTP status |
+| `$mcp_client_name`, `$mcp_client_version` | The client's name and version from the MCP `initialize` request (stdio) |
+| `$mcp_client_user_agent`, `$mcp_vendor_client`, `$mcp_protocol_version` | HTTP only: the `User-Agent`, `X-Anthropic-Client` and `MCP-Protocol-Version` headers, cut to 256 characters |
+| `$mcp_server_name`, `$mcp_server_version`, `$lib`, `$lib_version` | `hydradb-mcp` and its version |
+| `hydradb_transport` | `stdio` or `http` |
+| `$session_id` | A random id. On stdio it changes after 30 minutes with no calls; on HTTP each call has its own |
+| `$mcp_source`, `$geoip_disable` | `posthog_mcp_analytics` (PostHog needs it), and `true` (no location lookup from the sender's IP address) |
+
+The event's `distinct_id` is the session id on stdio. On the HTTP server it is
+`key_` and a one-way SHA-256 hash of the whole API key, so PostHog can count
+callers but never sees the key or its id. Events create no person profiles.
+
+**What is never sent:** tool argument values, query text, ingested content,
+tool results, error messages, API keys, OAuth tokens, database or collection
+names, file paths, and anything from your environment. The server does not add
+arguments to the tools (no `context` or "intent" field) and does not change
+tool results. PostHog's "intent" and "missing capabilities" views stay empty,
+because they need text from the agent.
+
+**IP address.** PostHog stores the IP address of the machine that sends the
+events, from the network connection. The server cannot stop this. On stdio,
+that is your machine and the events go to your own PostHog project. To drop
+it, turn on "Discard client IP data" in that project's settings.
+
+**How it sends.** Events wait in a queue of at most 1,000 and go out in
+batches every 10 seconds, or at 20 events. Each request times out after 3
+seconds and is not retried. A failed send is dropped and logged at `DEBUG` on
+stderr; it never changes or slows a tool call. On exit the server sends what is
+left for at most a few seconds. Nothing is written to stdout. A tool call that
+the MCP SDK refuses before the tool runs (an unknown tool, or arguments that
+fail the input schema) is not counted.
 
 ## How It Works
 

@@ -42,6 +42,7 @@ import {
 	type ResolvedIdentity,
 } from "./http-config.js";
 import { logger } from "./logger.js";
+import { createTelemetry, type Telemetry } from "./telemetry.js";
 import { quote } from "./quote.js";
 import {
 	introspect,
@@ -171,7 +172,11 @@ const HOST_HAS_PORT = /:\d*$/;
  * environment) so tests exercise the exact wiring production runs, against an
  * arbitrary allowlist, with no process-global state.
  */
-export function createHttpApp(config: HttpServerConfig): Express {
+/**
+ * `telemetry` (PostHog tool-call analytics) is process-wide; each request's
+ * server reports into it with a one-way hash of the caller's key, never the key.
+ */
+export function createHttpApp(config: HttpServerConfig, telemetry?: Telemetry): Express {
 	const { bindAddress, allowedOrigins, allowedHosts } = config;
 	const allowsAllOrigins = allowedOrigins.includes("*");
 	// OAuth is a per-deployment capability, not a per-request one, so it is
@@ -455,6 +460,7 @@ export function createHttpApp(config: HttpServerConfig): Express {
 
 			const server = createHydraDBServer(hydra, creds.graph, {
 				cancelScope: scope,
+				onToolCall: telemetry ? (call) => telemetry.captureToolCall(call, creds.apiKey) : undefined,
 			});
 
 			// Stateless: this pair serves exactly this request and is discarded when
@@ -568,7 +574,7 @@ export function createHttpApp(config: HttpServerConfig): Express {
  */
 const SHUTDOWN_GRACE_MS = 10_000;
 
-function installLifecycle(httpServer: import("node:http").Server): void {
+function installLifecycle(httpServer: import("node:http").Server, telemetry: Telemetry | undefined): void {
 	let shuttingDown = false;
 
 	const shutdown = async (signal: string) => {
@@ -595,6 +601,9 @@ function installLifecycle(httpServer: import("node:http").Server): void {
 			logger.info(`waiting for ${pending} in-flight tool call(s)`);
 			await awaitInFlight();
 		}
+
+		// Bounded (a couple of seconds), so the grace timer above still wins.
+		await telemetry?.shutdown();
 		clearTimeout(timer);
 		process.exit(0);
 	};
@@ -630,7 +639,10 @@ function main(): void {
 		);
 	}
 
-	const app = createHttpApp(config);
+	const telemetry = createTelemetry(process.env, "http");
+	const app = createHttpApp(config, telemetry);
+
+	if (telemetry) banner("PostHog MCP analytics on (tool name, timing, error class; never arguments or results)");
 
 	if (config.oauth) {
 		banner(
@@ -657,7 +669,7 @@ function main(): void {
 			process.exit(1);
 		});
 
-	installLifecycle(httpServer);
+	installLifecycle(httpServer, telemetry);
 }
 
 /** Start the HTTP server. `hydradb-mcp http` (src/cli.ts) calls this. */

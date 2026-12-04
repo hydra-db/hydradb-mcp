@@ -10,6 +10,7 @@ import {
 	createHydraDBServer,
 	inFlightCount,
 } from "./server.js";
+import { createTelemetry, type Telemetry } from "./telemetry.js";
 
 // Fail fast with a clean message if required config is missing. Honours the
 // canonical HYDRADB_* names (and the deprecated HYDRA_DB_* aliases).
@@ -49,8 +50,15 @@ function describe(error: unknown): string {
  * Everything here writes to stderr only. On stdio transport, stdout is the
  * JSON-RPC channel and any stray byte on it corrupts the stream.
  */
-function installLifecycle(server: Server) {
+function installLifecycle(server: Server, telemetry: Telemetry | undefined) {
 	let shuttingDown = false;
+
+	// Send queued analytics first, for at most a couple of seconds. Off: exit at once, as before.
+	const exit = (code: number) => {
+		if (telemetry == null) process.exit(code);
+
+		void telemetry.shutdown().finally(() => process.exit(code));
+	};
 
 	const shutdown = async (signal: string) => {
 		// A second signal means the operator is impatient; honour that rather
@@ -90,17 +98,21 @@ function installLifecycle(server: Server) {
 			logger.error("error while closing the server", { error: describe(error) });
 		}
 		clearTimeout(timer);
-		process.exit(0);
+		exit(0);
 	};
 
 	process.on("SIGINT", () => void shutdown("SIGINT"));
 	process.on("SIGTERM", () => void shutdown("SIGTERM"));
 
+	// stdin ending does not always reach `onclose`: the process just runs out
+	// of work. Send what is queued then; the send keeps the loop alive briefly.
+	if (telemetry) process.once("beforeExit", () => void telemetry.shutdown());
+
 	// The host closing the pipe is a normal end of session, not a failure.
 	server.onclose = () => {
 		if (shuttingDown) return;
 		logger.info("transport closed — exiting");
-		process.exit(0);
+		exit(0);
 	};
 
 	server.onerror = (error) => {
@@ -122,9 +134,17 @@ function installLifecycle(server: Server) {
 }
 
 async function main() {
-	// stdio runs as the user on their own machine, so it may read a file path.
-	const server = createHydraDBServer(undefined, undefined, { localFiles: true });
-	installLifecycle(server);
+	// Off unless the user opts in (HYDRADB_TELEMETRY=1 plus a PostHog token).
+	const telemetry = createTelemetry(process.env, "stdio");
+
+	const server = createHydraDBServer(undefined, undefined, {
+		// stdio runs as the user on their own machine, so it may read a file path.
+		localFiles: true,
+		onToolCall: telemetry ? (call) => telemetry.captureToolCall(call) : undefined,
+	});
+
+	installLifecycle(server, telemetry);
+
 	const transport = new StdioServerTransport();
 	await server.connect(transport);
 }
