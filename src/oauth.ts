@@ -33,7 +33,7 @@ export const ACCESS_TOKEN_PREFIX = "hmat_";
 export const SCOPE = "hydradb";
 
 export interface OAuthConfig {
-	/** The authorization server, e.g. `https://app.hydradb.com`. No trailing slash. */
+	/** The authorization server, e.g. `https://dashboard.hydradb.com`. No trailing slash. */
 	issuer: string;
 	/** This server's canonical URL as clients know it, e.g. `https://mcp.hydradb.com`. */
 	resource: string;

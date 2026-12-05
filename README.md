@@ -93,7 +93,7 @@ authorizes the connector and returns `/connectors?open=<connector_id>`; open the
 drawer and select **Reconnect**.
 Both flows set `completed: false` because the dashboard, not MCP, performs the
 credential-bearing request. `HYDRADB_OAUTH_ISSUER` selects the dashboard origin
-for both completion links and defaults to `https://app.hydradb.com`.
+for both completion links and defaults to `https://dashboard.hydradb.com`.
 
 ### Graph tools (Cypher)
 
@@ -571,7 +571,7 @@ and macOS, see [Troubleshooting](#troubleshooting) if the client cannot find
 | `HYDRADB_GRAPH_COLLECTION` | Default graph collection | `default` |
 | `HYDRADB_MCP_GRAPH_TOOLS` | Register the graph tools (`0` withholds them) | *on* |
 | `HYDRADB_MCP_CONNECTOR_TOOLS` | Connector tools: `auto` lists the 13 management tools only when the org has a connector; `1` always lists all 17; `0` withholds them | `auto` |
-| `HYDRADB_OAUTH_ISSUER` | Dashboard origin for connector completion links. In the HTTP server it is also one of the three [OAuth](#sign-in-with-hydradb-oauth) settings: OAuth turns on when all three are set, and the server warns at startup (OAuth stays off) when the other two are missing | `https://app.hydradb.com` for connector links |
+| `HYDRADB_OAUTH_ISSUER` | Dashboard origin for connector completion links. In the HTTP server it is also one of the three [OAuth](#sign-in-with-hydradb-oauth) settings: OAuth turns on when all three are set, and the server warns at startup (OAuth stays off) when the other two are missing | `https://dashboard.hydradb.com` for connector links |
 | `HYDRADB_MCP_DATABASE_TOOLS` | Register the database management tools (`0` withholds them) | *on* |
 | `HYDRADB_TELEMETRY` | `1` turns on [tool-call analytics](#telemetry) on stdio (it also needs `POSTHOG_PROJECT_TOKEN`); `0` turns them off everywhere | *off* on stdio |
 
@@ -940,7 +940,7 @@ existing behavior: the server warns and leaves OAuth disabled.
 
 | Variable | Description |
 | --- | --- |
-| `HYDRADB_OAUTH_ISSUER` | Authorization server and connector-completion dashboard origin, e.g. `https://app.hydradb.com`. Must match its `NEXTAUTH_URL` exactly for OAuth |
+| `HYDRADB_OAUTH_ISSUER` | Authorization server and connector-completion dashboard origin, e.g. `https://dashboard.hydradb.com`. Use the origin the dashboard is served from, which is the `issuer` in its `/.well-known/oauth-authorization-server`. Do not use a host that redirects: MCP clients do not follow a redirect on the token request, so sign-in hangs. The dashboard's `NEXTAUTH_URL` can be such a host (production's `app.hydradb.com` redirects) |
 | `HYDRADB_MCP_PUBLIC_URL` | This server's public URL as clients see it, e.g. `https://mcp.hydradb.com`. Tokens minted for any other audience are refused |
 | `HYDRADB_OAUTH_INTROSPECTION_SECRET` | Shared secret the issuer's `/api/oauth/introspect` expects; must equal the dashboard's `MCP_INTROSPECTION_SECRET` |
 

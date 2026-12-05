@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `hydradb_feedback` description named `ground_truth.answer` and
   `ground_truth.source_ids`. The real arguments are `ground_truth_answer` and
   `ground_truth_source_ids`.
+- Connector completion links now default to `https://dashboard.hydradb.com`, the
+  host the dashboard is served from. `https://app.hydradb.com` only redirects
+  there. The README no longer tells operators to set `HYDRADB_OAUTH_ISSUER` to
+  the dashboard's `NEXTAUTH_URL`: on production that host redirects, and MCP
+  clients do not follow a redirect on the token request, so sign-in hung
+  (ENG-5783).
 
 ## [1.11.1] - 2026-12-03
 

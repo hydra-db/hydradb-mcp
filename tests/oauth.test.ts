@@ -75,7 +75,7 @@ test("OAuth and connector links accept exactly the same issuers", () => {
 
 		const links = resolveConnectorConfig({ HYDRADB_OAUTH_ISSUER: issuer }, () => {}).dashboardUrl;
 
-		assert.equal(oauth !== null, links !== "https://app.hydradb.com", `issuer ${JSON.stringify(issuer)}`);
+		assert.equal(oauth !== null, links !== "https://dashboard.hydradb.com", `issuer ${JSON.stringify(issuer)}`);
 	}
 });
 
