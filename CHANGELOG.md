@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `hydradb_query` with `kind: "all"` could show the graph facts of one source
+  under a chunk from another source. The server can send the same relation
+  group id twice in one response (knowledge and memory both number from `p_0`),
+  and the renderer kept only the last relation for each id. The renderer now
+  keeps every relation and matches each chunk to its own relations. Output for
+  responses with unique group ids does not change.
 - Tools now refuse arguments they do not take. Before, the server dropped an
   unknown argument and ran the call without it, although `tools/list` says
   `additionalProperties: false`. For example, `acl` on a text ingest was dropped,

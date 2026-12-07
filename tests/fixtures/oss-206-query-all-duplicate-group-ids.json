@@ -1,0 +1,353 @@
+{
+ "_comment": "Raw prod POST /query data (type \"all\", 2026-12-07 16:39 UTC, request_id a721ff1e-0d0d-4adb-8e76-65e510060140), trimmed to chunks + graph_context + additional_context and with the collection renamed to \"docs\". Knowledge and memory relations both number their group ids from p_0, so p_0 and p_1 repeat (OSS-206).",
+ "data": {
+  "chunks": [
+   {
+    "chunk_uuid": "hunt-i2_chunk_0000",
+    "id": "hunt-i2",
+    "collection": "docs",
+    "sub_tenant_id": "docs",
+    "chunk_content": "Zebra-8 cluster is in ap-south-1.",
+    "source_type": "document",
+    "source_upload_time": "2026-12-07T16:39:18.241668Z",
+    "source_title": "Zebra-8 region.md",
+    "source_last_updated_time": "2026-12-07T16:39:18.241668Z",
+    "layout": null,
+    "relevancy_score": 0.9400553645262858,
+    "additional_metadata": null,
+    "metadata": {},
+    "extra_context_ids": null
+   },
+   {
+    "chunk_uuid": "hunt-i1_chunk_0000",
+    "id": "hunt-i1",
+    "collection": "docs",
+    "sub_tenant_id": "docs",
+    "chunk_content": "Zebra-7 cluster is in eu-west-2.",
+    "source_type": "document",
+    "source_upload_time": "2026-12-07T16:39:18.225115Z",
+    "source_title": "Zebra-7 region.md",
+    "source_last_updated_time": "2026-12-07T16:39:18.225115Z",
+    "layout": null,
+    "relevancy_score": 0.7344640608316594,
+    "additional_metadata": null,
+    "metadata": {},
+    "extra_context_ids": null
+   },
+   {
+    "chunk_uuid": "hunt-m1_chunk_0000",
+    "id": "hunt-m1",
+    "collection": "docs",
+    "sub_tenant_id": "docs",
+    "chunk_content": "The user prefers dark roast coffee and writes Rust at work.\n\nExtra context: User prefers dark roast coffee; user writes Rust at work.",
+    "source_type": "memory",
+    "source_upload_time": "2026-12-07T16:39:17.952526Z",
+    "source_title": "Coffee and Rust preference",
+    "source_last_updated_time": "2026-12-07T16:39:17.952526Z",
+    "layout": null,
+    "relevancy_score": 0.2468283580161201,
+    "additional_metadata": null,
+    "metadata": {},
+    "extra_context_ids": null
+   },
+   {
+    "chunk_uuid": "hunt-k1_chunk_0000",
+    "id": "hunt-k1",
+    "collection": "docs",
+    "sub_tenant_id": "docs",
+    "chunk_content": "Priya Raman leads the Falcon payments project. Falcon ships on 2026-12-20 and uses Postgres 16.",
+    "source_type": "document",
+    "source_upload_time": "2026-12-07T16:39:17.939173Z",
+    "source_title": "Falcon project owner.md",
+    "source_last_updated_time": "2026-12-07T16:39:17.939173Z",
+    "layout": null,
+    "relevancy_score": 0.22946137730654917,
+    "additional_metadata": null,
+    "metadata": {},
+    "extra_context_ids": null
+   }
+  ],
+  "graph_context": {
+   "query_paths": [],
+   "chunk_relations": [
+    {
+     "triplets": [
+      {
+       "source": {
+        "entity_id": "db4459d25c8458151e7ae5ba72d6e9be",
+        "identifier": null,
+        "name": "zebra-8 cluster",
+        "namespace": "projects",
+        "type": "PROJECT"
+       },
+       "relation": {
+        "canonical_predicate": "located in",
+        "chunk_id": "hunt-i2_chunk_0000",
+        "context": "The zebra-8 cluster is located in the ap-south-1 AWS region.",
+        "raw_predicate": "located in",
+        "relationship_id": "692777b95a9fbac57f2794ec55286b12",
+        "source_entity_id": "db4459d25c8458151e7ae5ba72d6e9be",
+        "target_entity_id": "3f5eaa438114b6ad24086bf489e09d87",
+        "temporal_details": null,
+        "timestamp": 1796661562.097671
+       },
+       "target": {
+        "entity_id": "3f5eaa438114b6ad24086bf489e09d87",
+        "identifier": null,
+        "name": "ap-south-1",
+        "namespace": "locations",
+        "type": "LOCATION"
+       }
+      }
+     ],
+     "relevancy_score": 0.39056151273757017,
+     "combined_context": "zebra-8 cluster located in ap-south-1: The zebra-8 cluster is located in the ap-south-1 AWS region.",
+     "group_id": "p_0",
+     "source_chunk_ids": [
+      "hunt-i2_chunk_0000"
+     ]
+    },
+    {
+     "triplets": [
+      {
+       "source": {
+        "entity_id": "07e524feee6bba9db6c4167554219c92",
+        "identifier": null,
+        "name": "zebra-7 cluster",
+        "namespace": "projects",
+        "type": "PROJECT"
+       },
+       "relation": {
+        "canonical_predicate": "located in",
+        "chunk_id": "hunt-i1_chunk_0000",
+        "context": "Zebra-7 cluster is located in the eu-west-2 AWS region.",
+        "raw_predicate": "located in",
+        "relationship_id": "9eae296ca46d199ff06e90c066e1e88c",
+        "source_entity_id": "07e524feee6bba9db6c4167554219c92",
+        "target_entity_id": "937025eb8b2d94dfa4dfbbb5b4652bcf",
+        "temporal_details": null,
+        "timestamp": 1796661561.784403
+       },
+       "target": {
+        "entity_id": "937025eb8b2d94dfa4dfbbb5b4652bcf",
+        "identifier": null,
+        "name": "eu-west-2",
+        "namespace": "locations",
+        "type": "LOCATION"
+       }
+      }
+     ],
+     "relevancy_score": 0.1226583011531708,
+     "combined_context": "zebra-7 cluster located in eu-west-2: Zebra-7 cluster is located in the eu-west-2 AWS region.",
+     "group_id": "p_1",
+     "source_chunk_ids": [
+      "hunt-i1_chunk_0000"
+     ]
+    },
+    {
+     "triplets": [
+      {
+       "source": {
+        "entity_id": "5c2c515e24bad1d45066aa1822e060ad",
+        "identifier": null,
+        "name": "priya raman",
+        "namespace": "employees",
+        "type": "PERSON"
+       },
+       "relation": {
+        "canonical_predicate": "leads",
+        "chunk_id": "hunt-k1_chunk_0000",
+        "context": "Priya Raman leads the Falcon payments project.",
+        "raw_predicate": "leads",
+        "relationship_id": "fdc2c5f8f94e7c6aaf55e8b473b0b68b",
+        "source_entity_id": "5c2c515e24bad1d45066aa1822e060ad",
+        "target_entity_id": "30068c32d8b5391b36583f56ca7e5f96",
+        "temporal_details": null,
+        "timestamp": 1796661561.509917
+       },
+       "target": {
+        "entity_id": "30068c32d8b5391b36583f56ca7e5f96",
+        "identifier": null,
+        "name": "falcon payments project",
+        "namespace": "projects",
+        "type": "PROJECT"
+       }
+      }
+     ],
+     "relevancy_score": 0,
+     "combined_context": "priya raman leads falcon payments project: Priya Raman leads the Falcon payments project.",
+     "group_id": "p_2",
+     "source_chunk_ids": [
+      "hunt-k1_chunk_0000"
+     ]
+    },
+    {
+     "triplets": [
+      {
+       "source": {
+        "entity_id": "30068c32d8b5391b36583f56ca7e5f96",
+        "identifier": null,
+        "name": "falcon payments project",
+        "namespace": "projects",
+        "type": "PROJECT"
+       },
+       "relation": {
+        "canonical_predicate": "ships on",
+        "chunk_id": "hunt-k1_chunk_0000",
+        "context": "The Falcon payments project ships on 2026-12-20.",
+        "raw_predicate": "ships on",
+        "relationship_id": "f04e36ca397fd99baaeb82efeaa46adf",
+        "source_entity_id": "30068c32d8b5391b36583f56ca7e5f96",
+        "target_entity_id": "a6c9f7094b9f2e9de1d4465ea26d3e9f",
+        "temporal_details": "2026-12-20",
+        "timestamp": 1796661561.509917
+       },
+       "target": {
+        "entity_id": "a6c9f7094b9f2e9de1d4465ea26d3e9f",
+        "identifier": null,
+        "name": "2026-12-20",
+        "namespace": "events",
+        "type": "EVENT"
+       }
+      }
+     ],
+     "relevancy_score": 0,
+     "combined_context": "falcon payments project ships on 2026-12-20 (2026-12-20): The Falcon payments project ships on 2026-12-20.",
+     "group_id": "p_3",
+     "source_chunk_ids": [
+      "hunt-k1_chunk_0000"
+     ]
+    },
+    {
+     "triplets": [
+      {
+       "source": {
+        "entity_id": "30068c32d8b5391b36583f56ca7e5f96",
+        "identifier": null,
+        "name": "falcon payments project",
+        "namespace": "projects",
+        "type": "PROJECT"
+       },
+       "relation": {
+        "canonical_predicate": "uses",
+        "chunk_id": "hunt-k1_chunk_0000",
+        "context": "The Falcon payments project uses Postgres 16.",
+        "raw_predicate": "uses",
+        "relationship_id": "4c35ebe96a03ddb7489a59215c3b5990",
+        "source_entity_id": "30068c32d8b5391b36583f56ca7e5f96",
+        "target_entity_id": "f4aad5df29eaf8410162a3de4e1ad14f",
+        "temporal_details": null,
+        "timestamp": 1796661561.509917
+       },
+       "target": {
+        "entity_id": "f4aad5df29eaf8410162a3de4e1ad14f",
+        "identifier": null,
+        "name": "postgres 16",
+        "namespace": "technologies",
+        "type": "TECHNOLOGY"
+       }
+      }
+     ],
+     "relevancy_score": 0,
+     "combined_context": "falcon payments project uses postgres 16: The Falcon payments project uses Postgres 16.",
+     "group_id": "p_4",
+     "source_chunk_ids": [
+      "hunt-k1_chunk_0000"
+     ]
+    },
+    {
+     "triplets": [
+      {
+       "source": {
+        "entity_id": "a3ba80e2fdabba79130f53b0360785bd",
+        "identifier": null,
+        "name": "user",
+        "namespace": "users",
+        "type": "PERSON"
+       },
+       "relation": {
+        "canonical_predicate": "prefers",
+        "chunk_id": "hunt-m1_chunk_0000",
+        "context": "User prefers dark roast coffee.",
+        "raw_predicate": "prefers",
+        "relationship_id": "a05fd94796a68649bb1ea4215b0b7527",
+        "source_entity_id": "a3ba80e2fdabba79130f53b0360785bd",
+        "target_entity_id": "f467ff7015eaa3065ec8fcf5972e931b",
+        "temporal_details": null,
+        "timestamp": 1796661564.461316
+       },
+       "target": {
+        "entity_id": "f467ff7015eaa3065ec8fcf5972e931b",
+        "identifier": null,
+        "name": "dark roast coffee",
+        "namespace": "preferences",
+        "type": "CONCEPT"
+       }
+      }
+     ],
+     "relevancy_score": 0,
+     "combined_context": "user prefers dark roast coffee: User prefers dark roast coffee.",
+     "group_id": "p_0",
+     "source_chunk_ids": [
+      "hunt-m1_chunk_0000"
+     ]
+    },
+    {
+     "triplets": [
+      {
+       "source": {
+        "entity_id": "a3ba80e2fdabba79130f53b0360785bd",
+        "identifier": null,
+        "name": "user",
+        "namespace": "users",
+        "type": "PERSON"
+       },
+       "relation": {
+        "canonical_predicate": "writes",
+        "chunk_id": "hunt-m1_chunk_0000",
+        "context": "User writes Rust at work.",
+        "raw_predicate": "writes",
+        "relationship_id": "6aa4d751eb06750f1c7a02306a9daed2",
+        "source_entity_id": "a3ba80e2fdabba79130f53b0360785bd",
+        "target_entity_id": "e2145ace80b1aa4dcc8ad6ae1268a7ca",
+        "temporal_details": null,
+        "timestamp": 1796661564.461316
+       },
+       "target": {
+        "entity_id": "e2145ace80b1aa4dcc8ad6ae1268a7ca",
+        "identifier": null,
+        "name": "rust",
+        "namespace": "technologies",
+        "type": "TECHNOLOGY"
+       }
+      }
+     ],
+     "relevancy_score": 0,
+     "combined_context": "user writes rust: User writes Rust at work.",
+     "group_id": "p_1",
+     "source_chunk_ids": [
+      "hunt-m1_chunk_0000"
+     ]
+    }
+   ],
+   "chunk_id_to_group_ids": {
+    "hunt-i1_chunk_0000": [
+     "p_1"
+    ],
+    "hunt-i2_chunk_0000": [
+     "p_0"
+    ],
+    "hunt-k1_chunk_0000": [
+     "p_2",
+     "p_3",
+     "p_4"
+    ],
+    "hunt-m1_chunk_0000": [
+     "p_0",
+     "p_1"
+    ]
+   }
+  },
+  "additional_context": {}
+ }
+}

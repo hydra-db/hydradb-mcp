@@ -1,0 +1,39 @@
+=== CONTEXT ===
+Chunk 1  [id: hunt-i2]  kind: knowledge  (94%)
+Collection: "docs"
+Source: Zebra-8 region.md
+Zebra-8 cluster is in ap-south-1.
+Graph Relations:
+  [zebra-8 cluster] → located in → [ap-south-1] (as of 2026-12-07): The zebra-8 cluster is located in the ap-south-1 AWS region.
+
+---
+
+Chunk 2  [id: hunt-i1]  kind: knowledge  (73%)
+Collection: "docs"
+Source: Zebra-7 region.md
+Zebra-7 cluster is in eu-west-2.
+Graph Relations:
+  [zebra-7 cluster] → located in → [eu-west-2] (as of 2026-12-07): Zebra-7 cluster is located in the eu-west-2 AWS region.
+
+---
+
+Chunk 3  [id: hunt-m1]  kind: memory  (25%)
+Collection: "docs"
+Source: Coffee and Rust preference
+The user prefers dark roast coffee and writes Rust at work.
+
+Extra context: User prefers dark roast coffee; user writes Rust at work.
+Graph Relations:
+  [user] → prefers → [dark roast coffee] (as of 2026-12-07): User prefers dark roast coffee.
+  [user] → writes → [rust] (as of 2026-12-07): User writes Rust at work.
+
+---
+
+Chunk 4  [id: hunt-k1]  kind: knowledge  (23%)
+Collection: "docs"
+Source: Falcon project owner.md
+Priya Raman leads the Falcon payments project. Falcon ships on 2026-12-20 and uses Postgres 16.
+Graph Relations:
+  [priya raman] → leads → [falcon payments project] (as of 2026-12-07): Priya Raman leads the Falcon payments project.
+  [falcon payments project] → ships on → [2026-12-20] (as of 2026-12-20): The Falcon payments project ships on 2026-12-20.
+  [falcon payments project] → uses → [postgres 16] (as of 2026-12-07): The Falcon payments project uses Postgres 16.

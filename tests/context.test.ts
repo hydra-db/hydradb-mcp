@@ -1128,3 +1128,27 @@ test("a named ticket lists its links and a linked ticket says how it is linked",
 	assert.match(out, /Source: OBH \$250 threshold experiment: outcome and recommendation\nRelation: REV-3158 linked_to REV-2933\nMetadata: app_external_id: REV-3158\n/);
 	assert.doesNotMatch(out, /app_links:|app_relation:/, "trail keys are not repeated on the metadata line");
 });
+
+// OSS-206: with a repeated group id and no ownership data at all (no
+// source_chunk_ids, no triplet chunk_id), there is nothing to choose by, so the
+// renderer keeps its old choice: the last relation with that id, once.
+test("a repeated group id with no ownership data keeps the last relation, once", () => {
+	const rel = (name: string) => ({
+		relevancyScore: 0.5,
+		groupId: "p_0",
+		triplets: [{ source: { name }, relation: { raw_predicate: "is", context: "" }, target: { name: "here" } }],
+	});
+
+	// SAFETY: the fixture carries exactly the chunk and relation fields read.
+	const out = buildRecalledContext({
+		chunks: [{ chunkUuid: "c1", id: "s1", chunkContent: "body" }],
+		graphContext: {
+			queryPaths: [],
+			chunkRelations: [rel("First"), rel("Second")],
+			chunkIdToGroupIds: { c1: ["p_0"] },
+		},
+	} as never);
+
+	assert.doesNotMatch(out, /First/);
+	assert.equal(out.match(/Second/g)?.length, 1);
+});
