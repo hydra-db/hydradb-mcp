@@ -441,7 +441,9 @@ function render(
 	// earlier one and a chunk showed another source's facts. Each entry carries
 	// its own key for the occurrence cap: the group id for the first relation
 	// with that id (so unique-id output is unchanged), a suffixed key after it.
-	const relationIndex: Record<string, [string, ScoredPath][]> = {};
+	// No prototype: a group id such as `constructor` must not find an
+	// inherited member.
+	const relationIndex: Record<string, [string, ScoredPath][]> = Object.create(null);
 
 	for (let idx = 0; idx < rawRelations.length; idx++) {
 		const relation = rawRelations[idx]!;

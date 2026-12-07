@@ -1152,3 +1152,28 @@ test("a repeated group id with no ownership data keeps the last relation, once",
 	assert.doesNotMatch(out, /First/);
 	assert.equal(out.match(/Second/g)?.length, 1);
 });
+
+// Mira, PR 162: the per-id index is a plain lookup, so a group id that names an
+// inherited member (`constructor`, `toString`) must not resolve to it.
+test("group ids that name inherited object members render like any other id", () => {
+	// SAFETY: the fixture carries exactly the chunk and relation fields read.
+	const out = buildRecalledContext({
+		chunks: [
+			{ chunkUuid: "c1", id: "s1", chunkContent: "body one" },
+			{ chunkUuid: "c2", id: "s2", chunkContent: "body two" },
+		],
+		graphContext: {
+			queryPaths: [],
+			chunkRelations: [
+				{
+					relevancyScore: 0.5,
+					groupId: "constructor",
+					triplets: [{ source: { name: "Alice" }, relation: { raw_predicate: "likes", context: "" }, target: { name: "Tea" } }],
+				},
+			],
+			chunkIdToGroupIds: { c1: ["constructor"], c2: ["toString"] },
+		},
+	} as never);
+
+	assert.equal(out.match(/Alice/g)?.length, 1);
+});
