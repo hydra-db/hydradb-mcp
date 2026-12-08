@@ -51,9 +51,11 @@ function mockHydra(respond: (method: string, args: Fields) => Answer) {
 			relations: method("relations"),
 			status: method("status"),
 			list: method("list"),
+			delete: method("delete"),
 		},
 		databases: {
 			create: method("databaseCreate"),
+			delete: method("databaseDelete"),
 			stats: method("stats"),
 			collections: method("collections"),
 		},
@@ -402,6 +404,10 @@ test("restHintsToTools maps each REST next step to its tool", () => {
 		],
 		["Use POST /query for managed graph retrieval.", "Use hydradb_query for managed graph retrieval."],
 		["Hydra DB /databases → 400: INVALID_INPUT", "Hydra DB /databases → 400: INVALID_INPUT"],
+		[
+			"A source with this file already exists. Set upsert=true to replace it.",
+			"A source with this file already exists. Set `overwrite: true` to replace it.",
+		],
 	];
 
 	for (const [api, shown] of cases) assert.equal(restHintsToTools(api), shown);
@@ -558,4 +564,79 @@ test("a graph response under the cap is read whole", async () => {
 	} finally {
 		globalThis.fetch = original;
 	}
+});
+
+// --- OSS-205: database delete, E9003 and delete texts ---
+
+test("hydradb_database_delete says the deletion is scheduled, not 'was deletion_scheduled'", async () => {
+	const { hydra } = mockHydra(() => ({
+		database: "old",
+		status: "deletion_scheduled",
+		message: "Database deletion scheduled.",
+	}));
+
+	const { text, structured } = await call(hydra, TOOL_NAMES.DATABASE_DELETE, { database: "old" });
+
+	assert.match(text, /^Deletion of database "old" is scheduled\. Database deletion scheduled\.$/);
+	assert.doesNotMatch(text, /was deletion_scheduled/);
+	assert.equal(structured.status, "deletion_scheduled", "the structured status is unchanged");
+});
+
+test("an E9003 ingest refusal names the `overwrite` argument, not the API's upsert field", async () => {
+	const { hydra } = mockHydra(() => ({
+		success: true,
+		successCount: 1,
+		failedCount: 1,
+		results: [
+			{ id: "k2", source_id: "k2", status: "queued" },
+			{
+				id: "k1",
+				source_id: "k1",
+				status: "failed",
+				error: "A source with this file already exists. Set upsert=true to replace it.",
+			},
+		],
+	}));
+
+	const { text, isError } = await call(hydra, TOOL_NAMES.INGEST, {
+		items: [{ text: "two", source_id: "k2" }, { text: "one", source_id: "k1" }],
+		overwrite: false,
+	});
+
+	assert.equal(isError, false, "a partly failed batch is not an error result");
+	assert.match(text, /k1: A source with this file already exists\. Set `overwrite: true` to replace it\./);
+	assert.doesNotMatch(text, /upsert/);
+});
+
+test("a partial hydradb_delete names the ids it did not delete, with the right plural and a collection hint", async () => {
+	const { hydra } = mockHydra(() => ({
+		success: true,
+		deletedCount: 1,
+		results: [
+			{ id: "m1", deleted: true },
+			{ id: "ghost", deleted: false, error: "Memory not found or deletion failed" },
+		],
+	}));
+
+	const { text, structured } = await call(hydra, TOOL_NAMES.DELETE, { ids: ["m1", "ghost"], kind: "memory", collection: "pages" });
+
+	assert.match(text, /^Deleted 1 of 2 memories \(requested: m1, ghost\)\. Not deleted: ghost \(Memory not found or deletion failed\)\./);
+	assert.doesNotMatch(text, /memorys/);
+	assert.match(text, /looked only in collection "pages" of database "db_test"\. If an id is in another collection, call hydradb_list_collections and pass that `collection`\./);
+	assert.equal(structured.partial, true);
+});
+
+test("a not-found hydradb_delete refusal says which collection it looked in", async () => {
+	const { hydra } = mockHydra(() => ({
+		success: false,
+		deletedCount: 0,
+		message: "No sources were deleted",
+		results: [{ id: "k1", deleted: false, error: "Source not found or deletion failed" }],
+	}));
+
+	const { text, isError } = await call(hydra, TOOL_NAMES.DELETE, { id: "k1", kind: "knowledge" });
+
+	assert.equal(isError, true);
+	assert.match(text, /Could NOT delete source k1 — the server refused the request: Source not found or deletion failed\./);
+	assert.match(text, /looked only in collection "col_test" of database "db_test"\. If the id is in another collection, call hydradb_list_collections/);
 });
