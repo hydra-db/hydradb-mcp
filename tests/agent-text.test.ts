@@ -598,7 +598,7 @@ test("an E9003 ingest refusal names the `overwrite` argument, not the API's upse
 		],
 	}));
 
-	const { text, isError } = await call(hydra, TOOL_NAMES.INGEST, {
+	const { text, structured, isError } = await call(hydra, TOOL_NAMES.INGEST, {
 		items: [{ text: "two", source_id: "k2" }, { text: "one", source_id: "k1" }],
 		overwrite: false,
 	});
@@ -606,6 +606,8 @@ test("an E9003 ingest refusal names the `overwrite` argument, not the API's upse
 	assert.equal(isError, false, "a partly failed batch is not an error result");
 	assert.match(text, /k1: A source with this file already exists\. Set `overwrite: true` to replace it\./);
 	assert.doesNotMatch(text, /upsert/);
+	assert.doesNotMatch(JSON.stringify(structured), /upsert/, "the structured errors are rewritten too");
+	assert.match(JSON.stringify(structured), /Set `overwrite: true` to replace it/);
 });
 
 test("a partial hydradb_delete names the ids it did not delete, with the right plural and a collection hint", async () => {
@@ -622,7 +624,7 @@ test("a partial hydradb_delete names the ids it did not delete, with the right p
 
 	assert.match(text, /^Deleted 1 of 2 memories \(requested: m1, ghost\)\. Not deleted: ghost \(Memory not found or deletion failed\)\./);
 	assert.doesNotMatch(text, /memorys/);
-	assert.match(text, /looked only in collection "pages" of database "db_test"\. If an id is in another collection, call hydradb_list_collections and pass that `collection`\./);
+	assert.match(text, /looked only in collection "pages" of database "db_test"\. If an id is in another collection, call hydradb_list_collections with database: "db_test", then pass that `collection` and the same `database`\./);
 	assert.equal(structured.partial, true);
 });
 
@@ -638,5 +640,29 @@ test("a not-found hydradb_delete refusal says which collection it looked in", as
 
 	assert.equal(isError, true);
 	assert.match(text, /Could NOT delete source k1 — the server refused the request: Source not found or deletion failed\./);
-	assert.match(text, /looked only in collection "col_test" of database "db_test"\. If the id is in another collection, call hydradb_list_collections/);
+	assert.match(text, /looked only in collection "col_test" of database "db_test"\. If the id is in another collection, call hydradb_list_collections with database: "db_test"/);
+});
+
+test("a partial hydradb_delete names a failed id whose result has only `error`", async () => {
+	const { hydra } = mockHydra(() => ({
+		success: true,
+		deletedCount: 1,
+		results: [{ id: "a", deleted: true }, { id: "b", error: "Source is still processing" }],
+	}));
+
+	const { text } = await call(hydra, TOOL_NAMES.DELETE, { ids: ["a", "b"], kind: "knowledge" });
+
+	assert.match(text, /^Deleted 1 of 2 sources \(requested: a, b\)\. Not deleted: b \(Source is still processing\)\./);
+});
+
+test("the delete collection hint names a database that is not the connection default", async () => {
+	const { hydra } = mockHydra(() => ({
+		success: true,
+		deletedCount: 0,
+		results: [{ id: "k1", deleted: false, error: "Source not found or deletion failed" }],
+	}));
+
+	const { text } = await call(hydra, TOOL_NAMES.DELETE, { id: "k1", kind: "knowledge", database: "team", collection: "inbox" });
+
+	assert.match(text, /looked only in collection "inbox" of database "team"\. If the id is in another collection, call hydradb_list_collections with database: "team", then pass that `collection` and the same `database`\./);
 });

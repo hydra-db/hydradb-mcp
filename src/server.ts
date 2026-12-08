@@ -1330,7 +1330,7 @@ export function createHydraDBServer(
 
 			const rejected: IngestRejectedItem = {
 				id: item.source_id || "(unnamed item)",
-				error: hydra.redact(error),
+				error: restHintsToTools(hydra.redact(error)),
 			};
 
 			if (item.stored_title) rejected.stored_title = item.stored_title;
@@ -1775,7 +1775,7 @@ export function createHydraDBServer(
 			accepted,
 		};
 
-		if (result?.error) outcome.error = hydra.redact(result.error);
+		if (result?.error) outcome.error = restHintsToTools(hydra.redact(result.error));
 
 		if (result?.error_code) outcome.error_code = result.error_code;
 
@@ -3019,7 +3019,7 @@ export function createHydraDBServer(
 		const collectionHint = scope
 			? ` This delete looked only in ${scope.collection == null ? "the default collection" : `collection ${JSON.stringify(scope.collection)}`} ` +
 				`of database ${JSON.stringify(scope.database)}. If ${ids.length > 1 ? "an id is" : "the id is"} in another collection, ` +
-				`call ${TOOL_NAMES.LIST_COLLECTIONS} and pass that \`collection\`.`
+				`call ${TOOL_NAMES.LIST_COLLECTIONS} with database: ${JSON.stringify(scope.database)}, then pass that \`collection\` and the same \`database\`.`
 			: "";
 
 		// A delete that finds nothing has two causes that read identically: the id
@@ -3136,7 +3136,8 @@ export function createHydraDBServer(
 		if (!parsed.success) return [];
 
 		return parsed.data
-			.filter((item) => item.deleted === false)
+			// A failed item can carry only `error`, as `deleteFailureReason` also reads it.
+			.filter((item) => item.deleted === false || (item.deleted === undefined && Boolean(item.error)))
 			.map((item) => ({ id: item.id, error: item.error ?? "" }));
 	}
 
