@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `hydradb_database_delete` said "deletion was deletion_scheduled". It now says
+  "Deletion of database X is scheduled", followed by the API message.
+- An E9003 ingest refusal said "Set upsert=true". The tool argument is
+  `overwrite`, so the text now says "Set `overwrite: true`".
+- `hydradb_delete` said "memorys", and a partial delete did not name the ids
+  that stayed. It now says "memories", names each id it did not delete with the
+  reason, and says which collection it looked in, so an id in another collection
+  is easy to find.
 - Tools now refuse arguments they do not take. Before, the server dropped an
   unknown argument and ran the call without it, although `tools/list` says
   `additionalProperties: false`. For example, `acl` on a text ingest was dropped,
@@ -19,6 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `hydradb_feedback` description named `ground_truth.answer` and
   `ground_truth.source_ids`. The real arguments are `ground_truth_answer` and
   `ground_truth_source_ids`.
+- Connector completion links now default to `https://dashboard.hydradb.com`, the
+  host the dashboard is served from. `https://app.hydradb.com` only redirects
+  there. The README no longer tells operators to set `HYDRADB_OAUTH_ISSUER` to
+  the dashboard's `NEXTAUTH_URL`: on production that host redirects, and MCP
+  clients do not follow a redirect on the token request, so sign-in hung
+  (ENG-5783).
 
 ## [1.11.1] - 2026-12-03
 
