@@ -158,15 +158,15 @@ const ON = new Set(["1", "true", "on", "yes"]);
 const OFF = new Set(["0", "false", "off", "no"]);
 
 /**
- * Whether analytics are on, and where they go.
+ * Whether analytics are on, and where they go: the PostHog project whose key
+ * is `POSTHOG_KEY`. Each deployment sets its own key or none; a key that is
+ * not a project key (`phc_…`) sends nothing.
  *
  * - `HYDRADB_TELEMETRY=0` (or `DO_NOT_TRACK=1`) turns them off everywhere.
  * - stdio (a user's own machine): off unless `HYDRADB_TELEMETRY=1` AND
- *   `POSTHOG_PROJECT_TOKEN` are both set. A token alone, perhaps left in the
- *   shell for another app, never turns it on.
- * - HTTP picks the project from its {@link AppEnv}: `POSTHOG_KEY_PROD` only in
- *   production, `POSTHOG_KEY_STAGING` in staging, development and preview, and
- *   nothing on a customer's own deployment.
+ *   `POSTHOG_KEY` are both set. A key alone, perhaps left in the shell for
+ *   another app, never turns it on.
+ * - HTTP (the hosted server): on when `POSTHOG_KEY` is set.
  */
 export function resolveTelemetryConfig(
 	env: EnvSource,
@@ -178,11 +178,12 @@ export function resolveTelemetryConfig(
 
 	if (transport === "stdio" && !ON.has(choice)) return undefined;
 
-	const appEnv = getAppEnv(env, transport);
-	const token = projectKey(env, transport, appEnv);
+	const token = env.POSTHOG_KEY?.trim();
 
-	if (!token) {
-		if (ON.has(choice)) logger.warn(`HYDRADB_TELEMETRY is on but no PostHog project key is configured for ${appEnv}`);
+	if (!token?.startsWith("phc_")) {
+		if (token) logger.warn("POSTHOG_KEY is not a PostHog project key (phc_...); telemetry stays off");
+		else if (ON.has(choice)) logger.warn("HYDRADB_TELEMETRY is on but POSTHOG_KEY is not set; telemetry stays off");
+
 		return undefined;
 	}
 
@@ -207,10 +208,11 @@ export function resolveTelemetryConfig(
 		return undefined;
 	}
 
-	return { token, host, transport, appEnv };
+	return { token, host, transport, appEnv: getAppEnv(env, transport) };
 }
 
 /**
+ * The `app_env` every event carries. It never picks or vetoes the key.
  * `APP_ENV` when it names one. Without it, a production build serving
  * https://mcp.hydradb.com is production, another production build is a
  * customer's own deployment, and anything else is development.
@@ -228,21 +230,6 @@ function getAppEnv(env: EnvSource, transport: TelemetryTransport): AppEnv {
 	if (env.NODE_ENV !== "production") return "development";
 
 	return httpUrl(env.HYDRADB_MCP_PUBLIC_URL)?.origin === PRODUCTION_ORIGIN ? "production" : "customer_hosted";
-}
-
-function projectKey(env: EnvSource, transport: TelemetryTransport, appEnv: AppEnv): string | undefined {
-	// On stdio the user opted in with their own project's key.
-	if (transport === "stdio") return env.POSTHOG_PROJECT_TOKEN?.trim();
-
-	switch (appEnv) {
-		case "production":
-			// POSTHOG_PROJECT_TOKEN is read until the production deployment sets POSTHOG_KEY_PROD.
-			return env.POSTHOG_KEY_PROD?.trim() || env.POSTHOG_PROJECT_TOKEN?.trim();
-		case "customer_hosted":
-			return undefined;
-		default:
-			return env.POSTHOG_KEY_STAGING?.trim();
-	}
 }
 
 const CLIENT_NAMES = new Set([

@@ -15,13 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   headers HydraDB answers the server's own requests with. `distinct_id` is the
   key's user id, or its workspace id with no person profile; it is no longer a
   hash of the key.
-- The HTTP server picks its PostHog project from `APP_ENV`: `POSTHOG_KEY_PROD`
-  only in `production`, `POSTHOG_KEY_STAGING` in `staging`, `development` and
-  `preview`, and nothing in `customer_hosted`. A production build that is not
-  `https://mcp.hydradb.com` and sets no `APP_ENV` is `customer_hosted`, so a
-  self-hosted server that set `POSTHOG_PROJECT_TOKEN` stops sending until it
-  sets `APP_ENV` and a key. stdio keeps its opt-in with `HYDRADB_TELEMETRY=1`
-  and `POSTHOG_PROJECT_TOKEN`.
+- **Breaking for analytics:** the PostHog project key is now `POSTHOG_KEY`,
+  the name HydraDB's dashboard and API use. `POSTHOG_PROJECT_TOKEN` is no
+  longer read: if you set it, rename it to `POSTHOG_KEY`. On stdio keep
+  `HYDRADB_TELEMETRY=1` as well; both are still required, so a `POSTHOG_KEY`
+  set for another app sends nothing. The HTTP server sends when `POSTHOG_KEY`
+  is set. A key that does not start with `phc_` sends nothing.
+- Every event carries `app_env` (`production`, `staging`, `development`,
+  `preview` or `customer_hosted`), from `APP_ENV` or else the deployment. It
+  only labels the event and never picks the project.
 - Every HydraDB request sends `X-HydraDB-Client: hydradb-mcp/<version>`, and
   analytics events pass the sanitizer HydraDB shares across its products.
 

@@ -105,21 +105,23 @@ function assertAllowed(event: CaptureEvent, person = false): void {
 // --- (a) configuration ---
 
 test("telemetry is off unless configured, and stdio needs an explicit opt-in", () => {
-	const token = { POSTHOG_PROJECT_TOKEN: "phc_x" };
-	const staging = { POSTHOG_KEY_STAGING: "phc_stage" };
+	const key = { POSTHOG_KEY: "phc_x" };
+	const oldNames = { POSTHOG_PROJECT_TOKEN: "phc_x", POSTHOG_KEY_PROD: "phc_x", POSTHOG_KEY_STAGING: "phc_x" };
 
 	assert.equal(resolveTelemetryConfig({}, "stdio"), undefined);
 	assert.equal(resolveTelemetryConfig({}, "http"), undefined);
-	assert.equal(resolveTelemetryConfig(token, "stdio"), undefined, "a token alone never turns stdio on");
-	assert.equal(resolveTelemetryConfig({ HYDRADB_TELEMETRY: "1" }, "stdio"), undefined, "no token, nothing to send to");
-	assert.deepEqual(resolveTelemetryConfig({ ...token, HYDRADB_TELEMETRY: "1" }, "stdio"), { token: "phc_x", host: "https://us.i.posthog.com", transport: "stdio", appEnv: "customer_hosted" });
-	assert.equal(resolveTelemetryConfig({ ...staging, POSTHOG_KEY_PROD: "phc_prod", HYDRADB_TELEMETRY: "1" }, "stdio"), undefined, "stdio never sends to HydraDB's projects");
-	assert.deepEqual(resolveTelemetryConfig(staging, "http"), { token: "phc_stage", host: "https://us.i.posthog.com", transport: "http", appEnv: "development" });
-	assert.equal(resolveTelemetryConfig({ ...staging, HYDRADB_TELEMETRY: "0" }, "http"), undefined, "0 turns the hosted server off");
-	assert.equal(resolveTelemetryConfig({ ...token, HYDRADB_TELEMETRY: "1", DO_NOT_TRACK: "1" }, "stdio"), undefined);
-	assert.equal(resolveTelemetryConfig({ ...staging, POSTHOG_HOST: "http://ph.example.com" }, "http"), undefined, "the token never goes over plain http");
-	assert.equal(resolveTelemetryConfig({ ...staging, POSTHOG_HOST: "not a url" }, "http"), undefined);
-	assert.equal(resolveTelemetryConfig({ ...staging, POSTHOG_HOST: "https://eu.i.posthog.com/" }, "http")?.host, "https://eu.i.posthog.com");
+	assert.equal(resolveTelemetryConfig(key, "stdio"), undefined, "a user's own POSTHOG_KEY never turns stdio on");
+	assert.equal(resolveTelemetryConfig({ HYDRADB_TELEMETRY: "1" }, "stdio"), undefined, "no key, nothing to send to");
+	assert.deepEqual(resolveTelemetryConfig({ ...key, HYDRADB_TELEMETRY: "1" }, "stdio"), { token: "phc_x", host: "https://us.i.posthog.com", transport: "stdio", appEnv: "customer_hosted" });
+	assert.deepEqual(resolveTelemetryConfig(key, "http"), { token: "phc_x", host: "https://us.i.posthog.com", transport: "http", appEnv: "development" });
+	assert.equal(resolveTelemetryConfig(oldNames, "http"), undefined, "the hosted server reads only POSTHOG_KEY");
+	assert.equal(resolveTelemetryConfig({ ...oldNames, HYDRADB_TELEMETRY: "1" }, "stdio"), undefined, "stdio reads only POSTHOG_KEY");
+	assert.equal(resolveTelemetryConfig({ POSTHOG_KEY: "phx_personal" }, "http"), undefined, "a key that is not a project key sends nothing");
+	assert.equal(resolveTelemetryConfig({ ...key, HYDRADB_TELEMETRY: "0" }, "http"), undefined, "0 turns the hosted server off");
+	assert.equal(resolveTelemetryConfig({ ...key, HYDRADB_TELEMETRY: "1", DO_NOT_TRACK: "1" }, "stdio"), undefined);
+	assert.equal(resolveTelemetryConfig({ ...key, POSTHOG_HOST: "http://ph.example.com" }, "http"), undefined, "the key never goes over plain http");
+	assert.equal(resolveTelemetryConfig({ ...key, POSTHOG_HOST: "not a url" }, "http"), undefined);
+	assert.equal(resolveTelemetryConfig({ ...key, POSTHOG_HOST: "https://eu.i.posthog.com/" }, "http")?.host, "https://eu.i.posthog.com");
 });
 
 test("a server without onToolCall reports nothing and calls behave as before", async (t) => {
@@ -151,33 +153,34 @@ test("a server without onToolCall reports nothing and calls behave as before", a
 	await server.close();
 });
 
-test("the hosted server sends to the production project only from production", () => {
-	const keys = { POSTHOG_KEY_PROD: "phc_prod", POSTHOG_KEY_STAGING: "phc_stage" };
+test("APP_ENV only labels the hosted server's events; POSTHOG_KEY alone decides where they go", () => {
+	const key = { POSTHOG_KEY: "phc_key" };
 	const build = { NODE_ENV: "production" };
 	const mcp = { ...build, HYDRADB_MCP_PUBLIC_URL: "https://mcp.hydradb.com/" };
 
-	const cases: [string, Record<string, string>, string | undefined, string | undefined][] = [
-		["APP_ENV production", { ...keys, APP_ENV: "production" }, "phc_prod", "production"],
-		["APP_ENV is read without case or spaces", { ...keys, APP_ENV: " Production " }, "phc_prod", "production"],
-		["APP_ENV staging", { ...keys, ...mcp, APP_ENV: "staging" }, "phc_stage", "staging"],
-		["APP_ENV preview", { ...keys, APP_ENV: "preview" }, "phc_stage", "preview"],
-		["APP_ENV development", { ...keys, APP_ENV: "development" }, "phc_stage", "development"],
-		["APP_ENV customer_hosted", { ...keys, ...mcp, APP_ENV: "customer_hosted" }, undefined, undefined],
-		["staging never borrows the production key", { POSTHOG_KEY_PROD: "phc_prod", APP_ENV: "staging" }, undefined, undefined],
-		["staging never reads the legacy token", { POSTHOG_PROJECT_TOKEN: "phc_legacy", APP_ENV: "staging" }, undefined, undefined],
-		["today's production values: legacy token on mcp.hydradb.com", { ...mcp, POSTHOG_PROJECT_TOKEN: "phc_legacy" }, "phc_legacy", "production"],
-		["POSTHOG_KEY_PROD wins over the legacy token", { ...mcp, ...keys, POSTHOG_PROJECT_TOKEN: "phc_legacy" }, "phc_prod", "production"],
-		["a production build on another origin is a customer's", { ...keys, ...build, HYDRADB_MCP_PUBLIC_URL: "https://mcp.acme.example" }, undefined, undefined],
-		["a production build with no public URL is a customer's", { ...keys, ...build, POSTHOG_PROJECT_TOKEN: "phc_legacy" }, undefined, undefined],
-		["a dev server", { ...keys, HYDRADB_MCP_PUBLIC_URL: "https://mcp.hydradb.com" }, "phc_stage", "development"],
-		["an unknown APP_ENV falls back to the deployment", { ...keys, ...mcp, APP_ENV: "prod" }, "phc_prod", "production"],
+	const cases: [string, Record<string, string>, string][] = [
+		["APP_ENV production", { ...key, APP_ENV: "production" }, "production"],
+		["APP_ENV is read without case or spaces", { ...key, APP_ENV: " Production " }, "production"],
+		["APP_ENV staging", { ...key, ...mcp, APP_ENV: "staging" }, "staging"],
+		["APP_ENV preview", { ...key, APP_ENV: "preview" }, "preview"],
+		["APP_ENV development", { ...key, APP_ENV: "development" }, "development"],
+		["APP_ENV customer_hosted", { ...key, ...mcp, APP_ENV: "customer_hosted" }, "customer_hosted"],
+		["a production build on mcp.hydradb.com", { ...key, ...mcp }, "production"],
+		["a production build on another origin is a customer's", { ...key, ...build, HYDRADB_MCP_PUBLIC_URL: "https://mcp.acme.example" }, "customer_hosted"],
+		["a production build with no public URL is a customer's", { ...key, ...build }, "customer_hosted"],
+		["a dev server", { ...key, HYDRADB_MCP_PUBLIC_URL: "https://mcp.hydradb.com" }, "development"],
+		["an unknown APP_ENV falls back to the deployment", { ...key, ...mcp, APP_ENV: "prod" }, "production"],
 	];
 
-	for (const [label, env, token, appEnv] of cases) {
+	for (const [label, env, appEnv] of cases) {
 		const resolved = resolveTelemetryConfig(env, "http");
 
-		assert.equal(resolved?.token, token, label);
+		assert.equal(resolved?.token, "phc_key", label);
 		assert.equal(resolved?.appEnv, appEnv, label);
+	}
+
+	for (const appEnv of ["production", "staging", "customer_hosted"]) {
+		assert.equal(resolveTelemetryConfig({ ...mcp, APP_ENV: appEnv }, "http"), undefined, `no POSTHOG_KEY sends nothing in ${appEnv}`);
 	}
 });
 
@@ -710,7 +713,7 @@ async function stdioSession(env: Record<string, string>): Promise<string> {
 			HYDRADB_MAX_RETRIES: "0",
 			HYDRADB_LOG_LEVEL: "DEBUG",
 			HYDRADB_BASE_URL: `http://127.0.0.1:${port(hydraApi)}`,
-			POSTHOG_PROJECT_TOKEN: "phc_test_token",
+			POSTHOG_KEY: "phc_test_token",
 			POSTHOG_HOST: `http://127.0.0.1:${port(posthog)}`,
 			...env,
 		},
@@ -752,7 +755,7 @@ function assertPureJsonRpc(stdout: string): void {
 	}
 }
 
-test("stdio with a token but no opt-in sends nothing", async () => {
+test("stdio with POSTHOG_KEY but no opt-in sends nothing", async () => {
 	captured = [];
 
 	const stdout = await stdioSession({});
