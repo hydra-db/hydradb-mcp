@@ -435,14 +435,35 @@ function render(
 	const extraContextMap = response.additionalContext ?? {};
 
 	const rawRelations: ScoredPath[] = graphCtx.chunkRelations ?? [];
-	const relationIndex: Record<string, ScoredPath> = {};
+	// A list per group id, not one relation. A response can repeat a group id:
+	// prod `type: "all"` numbers knowledge and memory groups separately, so both
+	// send `p_0` (OSS-206). Keyed by id alone, the later relation replaced the
+	// earlier one and a chunk showed another source's facts. Each entry carries
+	// its own key for the occurrence cap: the group id for the first relation
+	// with that id (so unique-id output is unchanged), a suffixed key after it.
+	// No prototype: a group id such as `constructor` must not find an
+	// inherited member.
+	const relationIndex: Record<string, [string, ScoredPath][]> = Object.create(null);
 
 	for (let idx = 0; idx < rawRelations.length; idx++) {
 		const relation = rawRelations[idx]!;
 		if ((relation.relevancyScore ?? 0) < minScore) continue;
 		const groupId = relation.groupId ?? `p_${idx}`;
-		relationIndex[groupId] = relation;
+		const bucket = relationIndex[groupId] ?? [];
+
+		relationIndex[groupId] = bucket;
+		bucket.push([bucket.length === 0 ? groupId : `${groupId}\u0000${bucket.length}`, relation]);
 	}
+
+	const indexedRelations = Object.values(relationIndex).flat();
+
+	/** Whether the relation's triplets name this chunk as their source. */
+	const tripletsNameChunk = (relation: ScoredPath, chunkUuid: string) =>
+		// SAFETY: every PathTriplet field is optional and only read, and it
+		// covers both SDKs' relation spellings.
+		((relation.triplets ?? []) as PathTriplet[]).some(
+			(t) => (t.relation?.chunkId ?? t.relation?.chunk_id) === chunkUuid,
+		);
 
 	// Direct chunk → relation links, the mapping the server states explicitly and
 	// the one the SDK's own renderer reaches for first. Without it this renderer
@@ -450,11 +471,13 @@ function render(
 	// triplet.chunk_id scan, so any relation the server linked ONLY via
 	// source_chunk_ids was silently dropped from the output.
 	const directRelations: Record<string, [string, ScoredPath][]> = {};
-	for (const [groupId, relation] of Object.entries(relationIndex)) {
+
+	for (const [key, relation] of indexedRelations) {
 		for (const chunkId of relation.sourceChunkIds ?? []) {
 			const bucket = directRelations[chunkId];
-			if (bucket) bucket.push([groupId, relation]);
-			else directRelations[chunkId] = [[groupId, relation]];
+
+			if (bucket) bucket.push([key, relation]);
+			else directRelations[chunkId] = [[key, relation]];
 		}
 	}
 
@@ -570,8 +593,20 @@ function render(
 		// running both would attach the same relation twice.
 		if (direct.length === 0) {
 			for (const gid of linkedGroupIds) {
-				if (relationIndex[gid]) {
-					take(gid, relationIndex[gid]!);
+				const candidates = relationIndex[gid];
+
+				if (!candidates) continue;
+
+				// One relation per id is the normal case. With a repeated id, take
+				// the ones whose triplets name this chunk. If none does, keep the
+				// last one, as before.
+				const owned =
+					candidates.length === 1
+						? candidates
+						: candidates.filter(([, rel]) => tripletsNameChunk(rel, chunkUuid));
+
+				for (const [key, relation] of owned.length > 0 ? owned : candidates.slice(-1)) {
+					take(key, relation);
 				}
 			}
 		}
@@ -581,14 +616,8 @@ function render(
 			!hasLinkedGroups &&
 			direct.length === 0
 		) {
-			for (const [gid, rel] of Object.entries(relationIndex)) {
-				// SAFETY: every PathTriplet field is optional and only read, and it
-				// covers both SDKs' relation spellings.
-				const triplets = (rel.triplets ?? []) as PathTriplet[];
-				const hasChunk = triplets.some(
-					(t) => (t.relation?.chunkId ?? t.relation?.chunk_id) === chunkUuid,
-				);
-				if (hasChunk) {
+			for (const [gid, rel] of indexedRelations) {
+				if (tripletsNameChunk(rel, chunkUuid)) {
 					const occurrences = groupOccurrenceCounts[gid] ?? 0;
 					if (
 						maxGroupOccurrences == null ||
