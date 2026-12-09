@@ -63,7 +63,7 @@ function noteAnswer(headers: Headers): void {
 
 	if (trace == null) return;
 
-	trace.requestId = headerId(headers, "x-request-id") ?? trace.requestId;
+	trace.requestId = headerId(headers, "x-request-id");
 
 	const workspaceId = headerId(headers, "x-hydradb-workspace-id");
 

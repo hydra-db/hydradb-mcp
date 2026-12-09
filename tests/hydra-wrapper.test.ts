@@ -13,7 +13,7 @@ import {
 	unwrap,
 } from "../src/hydra/index.js";
 import type { IngestGraph } from "../src/hydra/index.js";
-import { mcpUser } from "../src/hydra/transport.js";
+import { type ApiTrace, mcpUser, traceApiCalls, tracedFetch } from "../src/hydra/transport.js";
 import { SERVER_VERSION } from "../src/version.js";
 
 test("unwrap returns .data for an envelope and passes through bare payloads", () => {
@@ -1828,3 +1828,20 @@ for (const status of [400, 403, 409, 500]) {
 		);
 	});
 }
+
+test("a tool call's request id comes from its last HydraDB answer, not an earlier one", async () => {
+	const answers = [
+		new Response("{}", { headers: { "X-Request-ID": "collections-list-request" } }),
+		new Response("{}", { status: 502 }),
+	];
+
+	const traced = tracedFetch(async () => answers.shift() ?? new Response("{}"));
+	const trace: ApiTrace = {};
+
+	await traceApiCalls(trace, async () => {
+		await traced("https://api.hydradb.com/collections");
+		await traced("https://api.hydradb.com/query");
+	});
+
+	assert.equal(trace.requestId, undefined);
+});
