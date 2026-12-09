@@ -26,7 +26,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 
-import type { EnvSource } from "./config.js";
+import { httpUrl, type EnvSource } from "./config.js";
 import { logger } from "./logger.js";
 import { SERVER_VERSION } from "./version.js";
 
@@ -34,10 +34,9 @@ export const DEFAULT_POSTHOG_HOST = "https://us.i.posthog.com";
 
 export type TelemetryTransport = "stdio" | "http";
 
-type AppEnv = "production" | "staging" | "development" | "preview" | "customer_hosted";
+type AppEnv = "production" | "staging" | "development" | "customer_hosted";
 
-const PRODUCTION_ISSUER = "https://dashboard.hydradb.com";
-
+const PRODUCTION_ORIGIN = "https://mcp.hydradb.com";
 
 export interface TelemetryConfig {
 	token: string;
@@ -131,7 +130,7 @@ const OFF = new Set(["0", "false", "off", "no"]);
  * - stdio (a user's own machine): off unless `HYDRADB_TELEMETRY=1` AND
  *   `POSTHOG_PROJECT_TOKEN` are both set. A token alone, perhaps left in the
  *   shell for another app, never turns it on.
- * - HTTP uses the environment-specific HydraDB project key.
+ * - HTTP uses the `POSTHOG_PROJECT_TOKEN` supplied by its deployment.
  */
 export function resolveTelemetryConfig(
 	env: EnvSource,
@@ -143,15 +142,7 @@ export function resolveTelemetryConfig(
 
 	if (transport === "stdio" && !ON.has(choice)) return undefined;
 
-	const appEnv = getAppEnv(env, transport);
-
-	if (transport === "http" && appEnv === "customer_hosted") return undefined;
-	const productionKey = env.POSTHOG_KEY_PROD?.trim();
-	const stagingKey = env.POSTHOG_KEY_STAGING?.trim();
-
-	const token = transport === "stdio" ? env.POSTHOG_PROJECT_TOKEN?.trim()
-		: appEnv === "production" ? productionKey
-		: stagingKey === productionKey ? undefined : stagingKey;
+	const token = env.POSTHOG_PROJECT_TOKEN?.trim();
 
 	if (!token) {
 		if (ON.has(choice)) logger.warn("HYDRADB_TELEMETRY is on but no PostHog project key is configured");
@@ -179,18 +170,17 @@ export function resolveTelemetryConfig(
 		return undefined;
 	}
 
-	return { token, host, transport, appEnv };
+	return { token, host, transport, appEnv: getAppEnv(env, transport) };
 }
 
 function getAppEnv(env: EnvSource, transport: TelemetryTransport): AppEnv {
-	if (transport === "stdio" || env.APP_ENV === "customer_hosted") return "customer_hosted";
+	if (transport === "stdio") return "customer_hosted";
 
-	if (env.APP_ENV === "preview" || env.APP_ENV === "development") return env.APP_ENV;
+	const publicOrigin = httpUrl(env.HYDRADB_MCP_PUBLIC_URL)?.origin;
 
-	if (env.APP_ENV === "production" && env.NODE_ENV === "production"
-		&& env.HYDRADB_OAUTH_ISSUER?.trim().replace(/\/$/, "") === PRODUCTION_ISSUER) return "production";
+	if (env.NODE_ENV !== "production" || !publicOrigin) return "development";
 
-	return "staging";
+	return publicOrigin === PRODUCTION_ORIGIN ? "production" : "staging";
 }
 
 /** Text a client sent (a name, a version, a header): printable ASCII, cut to 256. */

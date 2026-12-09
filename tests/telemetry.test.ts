@@ -98,14 +98,14 @@ function assertAllowed(event: CaptureEvent): void {
 // --- (a) configuration ---
 
 test("telemetry is off unless configured, and stdio needs an explicit opt-in", () => {
-	const token = { POSTHOG_PROJECT_TOKEN: "phc_x", POSTHOG_KEY_STAGING: "phc_stage" };
+	const token = { POSTHOG_PROJECT_TOKEN: "phc_x" };
 
 	assert.equal(resolveTelemetryConfig({}, "stdio"), undefined);
 	assert.equal(resolveTelemetryConfig({}, "http"), undefined);
 	assert.equal(resolveTelemetryConfig(token, "stdio"), undefined, "a token alone never turns stdio on");
 	assert.equal(resolveTelemetryConfig({ HYDRADB_TELEMETRY: "1" }, "stdio"), undefined, "no token, nothing to send to");
 	assert.deepEqual(resolveTelemetryConfig({ ...token, HYDRADB_TELEMETRY: "1" }, "stdio"), { token: "phc_x", host: "https://us.i.posthog.com", transport: "stdio", appEnv: "customer_hosted" });
-	assert.deepEqual(resolveTelemetryConfig(token, "http"), { token: "phc_stage", host: "https://us.i.posthog.com", transport: "http", appEnv: "staging" });
+	assert.deepEqual(resolveTelemetryConfig(token, "http"), { token: "phc_x", host: "https://us.i.posthog.com", transport: "http", appEnv: "development" });
 	assert.equal(resolveTelemetryConfig({ ...token, HYDRADB_TELEMETRY: "0" }, "http"), undefined, "0 turns the hosted server off");
 	assert.equal(resolveTelemetryConfig({ ...token, HYDRADB_TELEMETRY: "1", DO_NOT_TRACK: "1" }, "stdio"), undefined);
 	assert.equal(resolveTelemetryConfig({ ...token, POSTHOG_HOST: "http://ph.example.com" }, "http"), undefined, "the token never goes over plain http");
@@ -142,18 +142,20 @@ test("a server without onToolCall reports nothing and calls behave as before", a
 	await server.close();
 });
 
-test("hosted analytics require the production deployment and production issuer to use the production key", () => {
+test("hosted analytics use the deployment token and label events from the public MCP origin", () => {
 	const env = {
-		APP_ENV: "production", NODE_ENV: "production",
-		POSTHOG_KEY_PROD: "phc_prod", POSTHOG_KEY_STAGING: "phc_stage",
+		NODE_ENV: "production",
 		HYDRADB_OAUTH_ISSUER: "https://dashboard.hydradb.com",
 	};
 
-	assert.equal(resolveTelemetryConfig(env, "http")?.token, "phc_prod");
-	assert.equal(resolveTelemetryConfig({ ...env, APP_ENV: "preview" }, "http")?.token, "phc_stage");
-	assert.equal(resolveTelemetryConfig({ ...env, HYDRADB_OAUTH_ISSUER: "https://preview.example.test" }, "http")?.token, "phc_stage");
-	assert.equal(resolveTelemetryConfig({ ...env, POSTHOG_KEY_STAGING: "phc_prod", APP_ENV: "staging" }, "http"), undefined);
-	assert.equal(resolveTelemetryConfig({ POSTHOG_PROJECT_TOKEN: "phc_prod" }, "http"), undefined);
+	const prod = { ...env, HYDRADB_MCP_PUBLIC_URL: "https://mcp.hydradb.com/", POSTHOG_PROJECT_TOKEN: "phc_prod" };
+	const stage = { ...env, HYDRADB_MCP_PUBLIC_URL: "https://staging.example.test", POSTHOG_PROJECT_TOKEN: "phc_stage" };
+
+	assert.equal(resolveTelemetryConfig(prod, "http")?.token, "phc_prod");
+	assert.equal(resolveTelemetryConfig(prod, "http")?.appEnv, "production");
+	assert.equal(resolveTelemetryConfig(stage, "http")?.token, "phc_stage");
+	assert.equal(resolveTelemetryConfig(stage, "http")?.appEnv, "staging");
+	assert.equal(resolveTelemetryConfig({ ...stage, POSTHOG_PROJECT_TOKEN: undefined }, "http"), undefined);
 });
 
 // --- (b) only the allowed properties ---
