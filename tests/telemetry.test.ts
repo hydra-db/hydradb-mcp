@@ -65,7 +65,7 @@ async function serverWith(t: TestContext, telemetry: Telemetry, respond: () => R
 	const sdk = new HydraDBClient({ token: CANARY_KEY, baseUrl: "https://offline.invalid", fetch: fetchFn, maxRetries: 0, timeoutInSeconds: 1 });
 	const hydra = new HydraDB({ token: CANARY_KEY, database: CANARY_DB, collection: "docs", baseUrl: "https://offline.invalid", maxRetries: 0 }, sdk);
 	const server = createHydraDBServer(hydra, undefined, { onToolCall: (call) => telemetry.captureToolCall(call) });
-	const client = new Client({ name: "telemetry-test-client", version: "9.9.9" });
+	const client = new Client({ name: "cursor", version: "9.9.9" });
 	const [ct, st] = InMemoryTransport.createLinkedPair();
 
 	await Promise.all([server.connect(st), client.connect(ct)]);
@@ -178,7 +178,7 @@ test("a successful call sends one $mcp_tool_call with only the allowed propertie
 	assert.equal(event.properties.$mcp_tool_name, "hydradb_query");
 	assert.equal(event.properties.$mcp_is_error, false);
 	assert.equal(event.properties.$mcp_error_type, undefined);
-	assert.equal(event.properties.$mcp_client_name, "telemetry-test-client");
+	assert.equal(event.properties.$mcp_client_name, "cursor");
 	assert.equal(event.properties.$mcp_client_version, "9.9.9");
 	assert.equal(event.properties.hydradb_transport, "stdio");
 	assert.ok(Number.isInteger(event.properties.$mcp_duration_ms));
@@ -226,7 +226,7 @@ test("an argument error thrown by a tool is classed by its error name, not its m
 	assertNoLeak(JSON.stringify(sent));
 });
 
-test("the hosted server sends a hash of the whole key and the client's user agent, never the key", async (t) => {
+test("the hosted server sends the key hash and recognized client family without raw headers", async (t) => {
 	const sent: Sent[] = [];
 	const telemetry = new Telemetry(config("http"), recordingFetch(sent));
 
@@ -271,7 +271,8 @@ test("the hosted server sends a hash of the whole key and the client's user agen
 			"X-HydraDB-Collection": "docs",
 			"Content-Type": "application/json",
 			Accept: "application/json, text/event-stream",
-			"User-Agent": "claude-code/2.1.0",
+			"User-Agent": `claude-code/2.1.0 ${CANARY_KEY}`,
+			"X-Anthropic-Client": CANARY_KEY,
 			"MCP-Protocol-Version": "2025-06-18",
 		},
 		body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "hydradb_query", arguments: { query: CANARY_QUERY } } }),
@@ -287,7 +288,8 @@ test("the hosted server sends a hash of the whole key and the client's user agen
 	assert.equal(event.distinct_id, keyHash(CANARY_KEY));
 	assert.notEqual(event.distinct_id, keyHash(apiKeyId(CANARY_KEY)), "a public id alone must not identify the caller");
 	assert.match(event.distinct_id, /^key_[0-9a-f]{32}$/);
-	assert.equal(event.properties.$mcp_client_user_agent, "claude-code/2.1.0");
+	assert.equal(event.properties.$mcp_client_name, "claude-code");
+	assert.equal(event.properties.$mcp_client_user_agent, undefined);
 	assert.equal(event.properties.$mcp_protocol_version, "2025-06-18");
 	assert.equal(event.properties.hydradb_transport, "http");
 	assert.equal(event.properties.app_env, "staging");
@@ -437,7 +439,7 @@ async function stdioSession(env: Record<string, string>): Promise<string> {
 	const exited = new Promise<number | null>((resolve) => child.on("exit", resolve));
 	const send = (message: JsonRpcMessage) => child.stdin.write(`${JSON.stringify(message)}\n`);
 
-	send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "stdio-test-client", version: "1.2.3" } } });
+	send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "codex", version: "1.2.3" } } });
 	send({ jsonrpc: "2.0", method: "notifications/initialized" });
 	send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "hydradb_query", arguments: { query: CANARY_QUERY } } });
 
@@ -486,7 +488,7 @@ test("stdio with HYDRADB_TELEMETRY=1 sends the event on exit and stdout stays pu
 	assertAllowed(event);
 	assert.equal(event.properties.$mcp_tool_name, "hydradb_query");
 	assert.equal(event.properties.$mcp_error_type, "api_5xx");
-	assert.equal(event.properties.$mcp_client_name, "stdio-test-client");
+	assert.equal(event.properties.$mcp_client_name, "codex");
 	assertNoLeak(captured[0]);
 });
 

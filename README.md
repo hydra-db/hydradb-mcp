@@ -1024,8 +1024,8 @@ For stdio, set the variables in the `env` block of your client's server config:
 | `$mcp_is_error` | `true` when the call failed |
 | `$mcp_error_type` | Failed calls only. One class: `api_4xx`, `api_5xx`, `permission`, `rate_limited`, `timeout`, `cancelled`, `unreachable`, `validation`, `tool_error`, `shutting_down`, or the error's class name (for example `Error`) |
 | `$mcp_error_status` | Failed calls only, when HydraDB answered: the HTTP status |
-| `$mcp_client_name`, `$mcp_client_version` | The client's name and version from the MCP `initialize` request (stdio) |
-| `$mcp_client_user_agent`, `$mcp_vendor_client`, `$mcp_protocol_version` | HTTP only: the `User-Agent`, `X-Anthropic-Client` and `MCP-Protocol-Version` headers, cut to 256 characters |
+| `$mcp_client_name`, `$mcp_client_version` | Recognized client family and numeric version when available. |
+| `$mcp_protocol_version` | HTTP only. The protocol date when the header has the expected format. |
 | `$mcp_server_name`, `$mcp_server_version`, `$lib`, `$lib_version` | `hydradb-mcp` and its version |
 | `hydradb_transport` | `stdio` or `http` |
 | `$session_id` | A random id. On stdio it changes after 30 minutes with no calls; on HTTP each call has its own |

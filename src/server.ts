@@ -3975,7 +3975,6 @@ export function createHydraDBServer(
 				clientVersion: client?.version,
 				protocolVersion: header(headers, "mcp-protocol-version"),
 				userAgent: header(headers, "user-agent"),
-				vendorClient: header(headers, "x-anthropic-client"),
 			});
 		} catch (error) {
 			logger.debug("tool call report failed", { error: error instanceof Error ? error.name : "unknown" });

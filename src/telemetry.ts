@@ -38,7 +38,6 @@ type AppEnv = "production" | "staging" | "development" | "preview" | "customer_h
 
 const PRODUCTION_ISSUER = "https://dashboard.hydradb.com";
 
-
 export interface TelemetryConfig {
 	token: string;
 	host: string;
@@ -60,7 +59,6 @@ export interface ToolCall {
 	clientVersion?: string;
 	protocolVersion?: string;
 	userAgent?: string;
-	vendorClient?: string;
 }
 
 /** Every property an event can carry. A test fails if an event has any other. */
@@ -78,8 +76,6 @@ export const TELEMETRY_PROPERTIES = [
 	"$mcp_client_name",
 	"$mcp_client_version",
 	"$mcp_protocol_version",
-	"$mcp_client_user_agent",
-	"$mcp_vendor_client",
 	"$lib",
 	"$lib_version",
 	"$geoip_disable",
@@ -193,11 +189,22 @@ function getAppEnv(env: EnvSource, transport: TelemetryTransport): AppEnv {
 	return "staging";
 }
 
-/** Text a client sent (a name, a version, a header): printable ASCII, cut to 256. */
-function clip(value: string | undefined): string | undefined {
-	const text = value?.replace(/[^\x20-\x7e]/g, "").trim().slice(0, 256);
+const CLIENT_NAMES = new Set([
+	"chatgpt", "claude", "claude-code", "codex", "cursor", "github-copilot", "mcp-inspector", "windsurf",
+]);
 
-	return text ? text : undefined;
+function clientFamily(call: ToolCall): string | undefined {
+	const name = call.clientName?.trim().toLowerCase() ?? call.userAgent?.toLowerCase().split(/[ /]/, 1)[0];
+
+	return name && CLIENT_NAMES.has(name) ? name : undefined;
+}
+
+function clientVersion(value: string | undefined): string | undefined {
+	return value && /^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(value) ? value : undefined;
+}
+
+function protocolVersion(value: string | undefined): string | undefined {
+	return value && /^20\d\d-\d\d-\d\d$/.test(value) ? value : undefined;
 }
 
 /** A UUIDv7, which PostHog asks for: the time in the first 48 bits, then random. */
@@ -347,13 +354,11 @@ export class Telemetry {
 		};
 
 		const optional: [PropertyName, string | number | undefined][] = [
-			["$mcp_error_type", failed ? clip(call.errorType) : undefined],
+			["$mcp_error_type", failed ? call.errorType : undefined],
 			["$mcp_error_status", failed ? call.errorStatus : undefined],
-			["$mcp_client_name", clip(call.clientName)],
-			["$mcp_client_version", clip(call.clientVersion)],
-			["$mcp_protocol_version", clip(call.protocolVersion)],
-			["$mcp_client_user_agent", clip(call.userAgent)],
-			["$mcp_vendor_client", clip(call.vendorClient)],
+			["$mcp_client_name", clientFamily(call)],
+			["$mcp_client_version", clientVersion(call.clientVersion)],
+			["$mcp_protocol_version", protocolVersion(call.protocolVersion)],
 		];
 
 		for (const [name, value] of optional) {
