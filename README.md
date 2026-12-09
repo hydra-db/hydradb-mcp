@@ -962,7 +962,7 @@ also apply — as the single-tenant default and as operator settings.
 | `ALLOWED_HOSTS` | Extra `Host` headers to accept (comma-separated hosts, not URLs; add the port when clients send one). `localhost`, `127.0.0.1` and `[::1]` are always allowed, with no port or with `PORT` | *(loopback only)* |
 | `ALLOWED_ORIGINS` | CORS origins for browser clients (comma-separated; `*` allows any) | *(none)* |
 | `TRUST_PROXY` | Express `trust proxy` when behind a reverse proxy: a hop count, `true`, or a subnet preset (`loopback`) | *off* |
-| `POSTHOG_PROJECT_TOKEN` | PostHog project token. When set, the HTTP server sends [tool-call analytics](#telemetry) | *(none: off)* |
+| `POSTHOG_KEY_PROD`, `POSTHOG_KEY_STAGING` | Hosted PostHog project keys. Set `APP_ENV` and keep the keys in deployment secrets. | *(none: off)* |
 | `POSTHOG_HOST` | PostHog host, for example `https://eu.i.posthog.com` for EU Cloud | `https://us.i.posthog.com` |
 
 ### Security
@@ -993,7 +993,12 @@ its SDK. It goes to the PostHog project whose token you set.
 | Server | On when | Off when |
 | --- | --- | --- |
 | stdio (`npx -y @hydradb/mcp`, on your machine) | `HYDRADB_TELEMETRY=1` **and** `POSTHOG_PROJECT_TOKEN` are both set | Always by default. A token alone does not turn it on |
-| HTTP (`hydradb-mcp http`, the hosted server) | `POSTHOG_PROJECT_TOKEN` is set | The token is not set |
+| HTTP (`hydradb-mcp http`, the hosted server) | The matching project key is set | No project key for this environment |
+
+Hosted capture uses `POSTHOG_KEY_PROD` when both `APP_ENV` and `NODE_ENV` are
+`production` and `HYDRADB_OAUTH_ISSUER` points to the production dashboard.
+Other hosted deployments use `POSTHOG_KEY_STAGING`. `APP_ENV=customer_hosted`
+disables hosted capture. Every event carries `app_env`.
 
 `HYDRADB_TELEMETRY=0` or `DO_NOT_TRACK=1` turns it off on both servers.
 `POSTHOG_HOST` sets the host (default `https://us.i.posthog.com`; use

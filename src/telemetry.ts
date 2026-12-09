@@ -34,10 +34,16 @@ export const DEFAULT_POSTHOG_HOST = "https://us.i.posthog.com";
 
 export type TelemetryTransport = "stdio" | "http";
 
+type AppEnv = "production" | "staging" | "development" | "preview" | "customer_hosted";
+
+const PRODUCTION_ISSUER = "https://dashboard.hydradb.com";
+
+
 export interface TelemetryConfig {
 	token: string;
 	host: string;
 	transport: TelemetryTransport;
+	appEnv: AppEnv;
 }
 
 /** One finished tool call. No field may hold an argument, a result or error text. */
@@ -78,6 +84,7 @@ export const TELEMETRY_PROPERTIES = [
 	"$lib_version",
 	"$geoip_disable",
 	"hydradb_transport",
+	"app_env",
 ] as const;
 
 type PropertyName = (typeof TELEMETRY_PROPERTIES)[number];
@@ -124,7 +131,7 @@ const OFF = new Set(["0", "false", "off", "no"]);
  * - stdio (a user's own machine): off unless `HYDRADB_TELEMETRY=1` AND
  *   `POSTHOG_PROJECT_TOKEN` are both set. A token alone, perhaps left in the
  *   shell for another app, never turns it on.
- * - HTTP (the hosted server): on when `POSTHOG_PROJECT_TOKEN` is set.
+ * - HTTP uses the environment-specific HydraDB project key.
  */
 export function resolveTelemetryConfig(
 	env: EnvSource,
@@ -136,11 +143,18 @@ export function resolveTelemetryConfig(
 
 	if (transport === "stdio" && !ON.has(choice)) return undefined;
 
-	const token = env.POSTHOG_PROJECT_TOKEN?.trim();
+	const appEnv = getAppEnv(env, transport);
+
+	if (transport === "http" && appEnv === "customer_hosted") return undefined;
+	const productionKey = env.POSTHOG_KEY_PROD?.trim();
+	const stagingKey = env.POSTHOG_KEY_STAGING?.trim();
+
+	const token = transport === "stdio" ? env.POSTHOG_PROJECT_TOKEN?.trim()
+		: appEnv === "production" ? productionKey
+		: stagingKey === productionKey ? undefined : stagingKey;
 
 	if (!token) {
-		if (ON.has(choice)) logger.warn("HYDRADB_TELEMETRY is on but POSTHOG_PROJECT_TOKEN is not set; telemetry stays off");
-
+		if (ON.has(choice)) logger.warn("HYDRADB_TELEMETRY is on but no PostHog project key is configured");
 		return undefined;
 	}
 
@@ -165,7 +179,18 @@ export function resolveTelemetryConfig(
 		return undefined;
 	}
 
-	return { token, host, transport };
+	return { token, host, transport, appEnv };
+}
+
+function getAppEnv(env: EnvSource, transport: TelemetryTransport): AppEnv {
+	if (transport === "stdio" || env.APP_ENV === "customer_hosted") return "customer_hosted";
+
+	if (env.APP_ENV === "preview" || env.APP_ENV === "development") return env.APP_ENV;
+
+	if (env.APP_ENV === "production" && env.NODE_ENV === "production"
+		&& env.HYDRADB_OAUTH_ISSUER?.trim().replace(/\/$/, "") === PRODUCTION_ISSUER) return "production";
+
+	return "staging";
 }
 
 /** Text a client sent (a name, a version, a header): printable ASCII, cut to 256. */
@@ -318,6 +343,7 @@ export class Telemetry {
 			// No GeoIP lookup on the sender's address (on stdio, the user's machine).
 			$geoip_disable: true,
 			hydradb_transport: this.config.transport,
+			app_env: this.config.appEnv,
 		};
 
 		const optional: [PropertyName, string | number | undefined][] = [
