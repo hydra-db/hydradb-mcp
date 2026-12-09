@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `hydradb_query` with `kind: "all"` could show the graph facts of one source
+  under a chunk from another source. The server can send the same relation
+  group id twice in one response (knowledge and memory both number from `p_0`),
+  and the renderer kept only the last relation for each id. The renderer now
+  keeps every relation and matches each chunk to its own relations. Output for
+  responses with unique group ids does not change.
+
 ## [1.11.2] - 2026-12-09
 
 ### Fixed
