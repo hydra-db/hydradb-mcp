@@ -7,10 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.11.2] - 2026-12-04
+## [1.11.2] - 2026-12-09
 
 ### Fixed
 
+- `hydradb_database_delete` said "deletion was deletion_scheduled". It now says
+  "Deletion of database X is scheduled", followed by the API message.
+- An E9003 ingest refusal said "Set upsert=true". The tool argument is
+  `overwrite`, so the text now says "Set `overwrite: true`".
+- `hydradb_delete` said "memorys", and a partial delete did not name the ids
+  that stayed. It now says "memories", names each id it did not delete with the
+  reason, and says which collection it looked in, so an id in another collection
+  is easy to find.
+- Connector completion links now default to `https://dashboard.hydradb.com`, the
+  host the dashboard is served from. `https://app.hydradb.com` only redirects
+  there. The README no longer tells operators to set `HYDRADB_OAUTH_ISSUER` to
+  the dashboard's `NEXTAUTH_URL`: on production that host redirects, and MCP
+  clients do not follow a redirect on the token request, so sign-in hung
+  (ENG-5783).
 - `hydradb_subgraph` and `hydradb_relations` found nothing for a memory id from
   `hydradb_query` or `hydradb_list` unless the caller passed `kind: "memory"`.
   With `kind` unset they now look in memory when knowledge has nothing, and say

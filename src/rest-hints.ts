@@ -22,6 +22,9 @@ const REST_TO_TOOL: [RegExp, string][] = [
 	[/\bPOST \/query\b/g, TOOL_NAMES.QUERY],
 	// The request field behind this server's `collections` argument.
 	[/\bsub_tenant_ids\b/g, "`collections`"],
+	// The request field behind this server's `overwrite` argument (OSS-205):
+	// E9003 says "Set upsert=true to replace it".
+	[/\bupsert=true\b/g, "`overwrite: true`"],
 ];
 
 export function restHintsToTools(text: string): string {
