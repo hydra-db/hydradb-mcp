@@ -67,7 +67,8 @@ export interface GraphConfig {
 
 const DEFAULT_GRAPH_COLLECTION = "default";
 
-const DEFAULT_DASHBOARD_URL = "https://app.hydradb.com";
+// The host the dashboard is served from. app.hydradb.com only redirects here.
+const DEFAULT_DASHBOARD_URL = "https://dashboard.hydradb.com";
 
 /**
  * Env flags accept the usual spellings, not just `1`.

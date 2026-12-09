@@ -261,6 +261,9 @@ const DATABASE_NAME_PATTERN = /^[a-z0-9_-]+$/;
 /** tenants.MaxTenantIDLength. */
 const DATABASE_NAME_MAX_CHARS = 255;
 
+/** The per-id `results` of a delete answer, as the SDK types them. */
+const deleteResultItems = z.array(z.object({ id: z.string(), deleted: z.boolean().optional(), error: z.string().optional() }));
+
 const turnSchema = z.object({
 	user: z
 		.string()
@@ -458,6 +461,15 @@ function header(headers: RequestHeaders | undefined, name: string): string | und
 export interface ToolFailure {
 	type: string;
 	status?: number;
+	/** HydraDB's `error.code` from the response body, when it sent one. */
+	code?: string;
+}
+
+/** The `error.code` of a HydraDB error body (`{ error: { code, message } }`), never the message. */
+function errorCode(error: HydraWrapperError): string | undefined {
+	const parsed = z.object({ error: z.object({ code: z.string() }) }).safeParse(error.body);
+
+	return parsed.success ? parsed.data.error.code : undefined;
 }
 
 export function failureType(raw: Error | undefined, budget: AbortSignal | undefined): ToolFailure {
@@ -470,13 +482,16 @@ export function failureType(raw: Error | undefined, budget: AbortSignal | undefi
 
 		if (status == null) return { type: "unreachable" };
 
-		if (status === 401 || status === 403) return { type: "permission", status };
+		const code = errorCode(raw);
+		const withCode = (type: string): ToolFailure => (code != null ? { type, status, code } : { type, status });
 
-		if (status === 408) return { type: "timeout", status };
+		if (status === 401 || status === 403) return withCode("permission");
 
-		if (status === 429) return { type: "rate_limited", status };
+		if (status === 408) return withCode("timeout");
 
-		return { type: status < 500 ? "api_4xx" : "api_5xx", status };
+		if (status === 429) return withCode("rate_limited");
+
+		return withCode(status < 500 ? "api_4xx" : "api_5xx");
 	}
 
 	if (raw instanceof z.ZodError) return { type: "validation" };
@@ -1292,7 +1307,9 @@ export function createHydraDBServer(
 
 			if (failure) {
 				const code = item.error_code ? ` [${item.error_code}]` : "";
-				lines.push(`  - ${label}: ${briefly(failure)}${code}`);
+				// Rewritten here too: a partly failed batch is not an error result,
+				// so the error-path rewrite does not reach this text.
+				lines.push(`  - ${label}: ${restHintsToTools(briefly(failure))}${code}`);
 			} else if (item.relations_error) {
 				lines.push(
 					`  - ${label}: stored, but graph extraction failed — ${briefly(item.relations_error)}. ` +
@@ -1325,7 +1342,7 @@ export function createHydraDBServer(
 
 			const rejected: IngestRejectedItem = {
 				id: item.source_id || "(unnamed item)",
-				error: hydra.redact(error),
+				error: restHintsToTools(hydra.redact(error)),
 			};
 
 			if (item.stored_title) rejected.stored_title = item.stored_title;
@@ -1770,7 +1787,7 @@ export function createHydraDBServer(
 			accepted,
 		};
 
-		if (result?.error) outcome.error = hydra.redact(result.error);
+		if (result?.error) outcome.error = restHintsToTools(hydra.redact(result.error));
 
 		if (result?.error_code) outcome.error_code = result.error_code;
 
@@ -3031,9 +3048,21 @@ export function createHydraDBServer(
 		removedCount?: number,
 		/** True when `kind` was defaulted rather than chosen by the caller. */
 		kindAssumed = false,
+		/** Where the delete looked, for the hint when an id was not found there. */
+		scope?: { database: string; collection: string | null },
 	): ToolResult {
 		const noun = kind === "knowledge" ? "source" : "memory";
+		const nouns = kind === "knowledge" ? "sources" : "memories";
 		const id = ids.join(", ");
+
+		// A delete looks in ONE collection. An id that lives in another one reads
+		// as "not found", so the text says where it looked and how to look elsewhere.
+		const collectionHint = scope
+			? ` This delete looked only in ${scope.collection == null ? "the default collection" : `collection ${JSON.stringify(scope.collection)}`} ` +
+				`of database ${JSON.stringify(scope.database)}. If ${ids.length > 1 ? "an id is" : "the id is"} in another collection, ` +
+				`call ${TOOL_NAMES.LIST_COLLECTIONS} with database: ${JSON.stringify(scope.database)}, then pass that \`collection\` and the same \`database\`.`
+			: "";
+
 		// A delete that finds nothing has two causes that read identically: the id
 		// does not exist, or it exists in the OTHER family and we never looked.
 		// When the caller did not pick a family we cannot tell them apart, so the
@@ -3057,9 +3086,14 @@ export function createHydraDBServer(
 			let text: string;
 
 			if (partial) {
+				// The server reports each id, so name the ones that stayed.
+				const failed = deleteFailures(res);
 				text =
-					`Deleted ${removedCount} of ${ids.length} ${noun}s (requested: ${id}). ` +
-					`The rest were not found or could not be removed.`;
+					`Deleted ${removedCount} of ${ids.length} ${nouns} (requested: ${id}). ` +
+					(failed.length > 0
+						? `Not deleted: ${failed.map((f) => (f.error === "" ? f.id : `${f.id} (${hydra.redact(f.error)})`)).join(", ")}.`
+						: `The rest were not found or could not be removed.`) +
+					collectionHint;
 			} else if (unknownCount) {
 				// Do not claim all of them went. The server confirmed a removal and
 				// gave no count, so that is exactly what gets reported.
@@ -3068,7 +3102,7 @@ export function createHydraDBServer(
 					`but did not say how many of the ${ids.length} ids were removed — ` +
 					`use ${TOOL_NAMES.LIST} to confirm which remain.`;
 			} else {
-				text = `Deleted ${noun}${ids.length > 1 ? "s" : ""}: ${id}`;
+				text = `Deleted ${ids.length > 1 ? nouns : noun}: ${id}`;
 			}
 
 			return structuredResult(text, {
@@ -3099,7 +3133,7 @@ export function createHydraDBServer(
 					`Could NOT delete ${noun} ${id} — the server refused the request` +
 						`${reason ? `: ${reason}` : " and gave no reason"}. ` +
 						`The ${noun} has not been removed.` +
-						(refusalIsNotFound ? assumedHint : ""),
+						(refusalIsNotFound ? assumedHint + collectionHint : ""),
 					{
 						ids,
 						kind,
@@ -3122,6 +3156,7 @@ export function createHydraDBServer(
 		return structuredResult(
 			`No ${noun} with id ${id} exists in this database — nothing was deleted.` +
 			assumedHint +
+			collectionHint +
 			` Ids come from ${TOOL_NAMES.QUERY} or ${TOOL_NAMES.LIST}` +
 			(kindAssumed ? "." : "; check the id rather than retrying."),
 			{
@@ -3133,6 +3168,18 @@ export function createHydraDBServer(
 				...(kindAssumed ? { kind_assumed: true } : {}),
 			},
 		);
+	}
+
+	/** The ids the server says it did not delete, with its reason for each. */
+	function deleteFailures(res: { results?: unknown }): { id: string; error: string }[] {
+		const parsed = deleteResultItems.safeParse(res.results);
+
+		if (!parsed.success) return [];
+
+		return parsed.data
+			// A failed item can carry only `error`, as `deleteFailureReason` also reads it.
+			.filter((item) => item.deleted === false || (item.deleted === undefined && Boolean(item.error)))
+			.map((item) => ({ id: item.id, error: item.error ?? "" }));
 	}
 
 	/** The server's own explanation, preferring the per-item error over the summary. */
@@ -3226,7 +3273,7 @@ export function createHydraDBServer(
 			);
 		}
 
-		return deleteReport(kind, args.ids, res, removed, removedCount, kindAssumed);
+		return deleteReport(kind, args.ids, res, removed, removedCount, kindAssumed, singleScope(args));
 	}
 
 	/**
@@ -4000,6 +4047,7 @@ export function createHydraDBServer(
 				durationMs: performance.now() - started,
 				errorType: failure?.type,
 				errorStatus: failure?.status,
+				errorCode: failure?.code,
 				clientName: client?.name,
 				clientVersion: client?.version,
 				protocolVersion: header(headers, "mcp-protocol-version"),
@@ -5713,8 +5761,13 @@ export function createHydraDBServer(
 			async (input, signal) => {
 				const result = await databaseWrite(() => hydra.databases.delete(input.database, { signal }));
 
+				// The API status is a word like `deletion_scheduled`, not a verb, so
+				// "deletion was deletion_scheduled" read badly (OSS-205).
 				return structuredResult(
-					`Database "${result.database}" deletion was ${result.status}.`,
+					(result.status === "deletion_scheduled"
+						? `Deletion of database "${result.database}" is scheduled.`
+						: `Database "${result.database}" deletion status: ${result.status}.`) +
+						(result.message ? ` ${restHintsToTools(result.message)}` : ""),
 					{ database: result.database, status: result.status, message: result.message ?? null },
 				);
 			},
