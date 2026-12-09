@@ -3,7 +3,8 @@
  *
  * (a) nothing is sent unless it is configured, and on stdio unless the user opts in;
  * (b) an event carries only the allowed properties, never an argument value,
- *     a result, an error message, the key or the database;
+ *     a result, an error message, the key, the database or the client address;
+ *     hosted calls from one client share a session and its client name;
  * (c) a PostHog outage or a hanging send never slows or fails a tool call;
  * (d) on stdio, stdout stays pure JSON-RPC with telemetry on.
  */
@@ -211,13 +212,31 @@ test("an argument error thrown by a tool is classed by its error name, not its m
 	assertNoLeak(JSON.stringify(sent));
 });
 
-test("the hosted server sends a hash of the whole key and the client's user agent, never the key", async (t) => {
-	const sent: Sent[] = [];
-	const telemetry = new Telemetry(config("http"), recordingFetch(sent));
+/** What the HydraDB stand-in answers: a success, a v2 error envelope, or a bare error body. */
+type ApiBody =
+	| { success: true; data: { chunks: [] } }
+	| { error: { code: string; message: string }; meta?: { request_id: string } }
+	| { detail: string };
 
+/** A JSON-RPC request as a client sends it. */
+type RpcRequest = { jsonrpc: "2.0"; id: number; method: string; params: Record<string, string | Record<string, string>> };
+
+/**
+ * The hosted entry point on a free port, in front of a HydraDB stand-in that
+ * answers every request with `answer`. Returns a function that POSTs one
+ * JSON-RPC body with the given extra headers.
+ */
+async function hostedWith(
+	t: TestContext,
+	telemetry: Telemetry,
+	answer: () => { status: number; body: ApiBody } = () => ({ status: 200, body: { success: true, data: { chunks: [] } } }),
+) {
 	const api = http.createServer((req, res) => {
 		req.resume();
-		res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ success: true, data: { chunks: [] } }));
+
+		const { status, body } = answer();
+
+		res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
 	});
 
 	await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", resolve));
@@ -248,22 +267,41 @@ test("the hosted server sends a hash of the whole key and the client's user agen
 		api.close();
 	});
 
-	const response = await fetch(`http://127.0.0.1:${port}/mcp`, {
-		method: "POST",
-		headers: {
-			Authorization: `Bearer ${CANARY_KEY}`,
-			"X-HydraDB-Database": CANARY_DB,
-			"X-HydraDB-Collection": "docs",
-			"Content-Type": "application/json",
-			Accept: "application/json, text/event-stream",
-			"User-Agent": "claude-code/2.1.0",
-			"MCP-Protocol-Version": "2025-06-18",
-		},
-		body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "hydradb_query", arguments: { query: CANARY_QUERY } } }),
-	});
+	return async (body: RpcRequest, headers: Record<string, string> = {}) => {
+		const response = await fetch(`http://127.0.0.1:${port}/mcp`, {
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${CANARY_KEY}`,
+				"X-HydraDB-Database": CANARY_DB,
+				"X-HydraDB-Collection": "docs",
+				"Content-Type": "application/json",
+				Accept: "application/json, text/event-stream",
+				...headers,
+			},
+			body: JSON.stringify(body),
+		});
 
-	assert.equal(response.status, 200);
-	await response.text();
+		await response.text();
+
+		return response.status;
+	};
+}
+
+const queryCall = (id: number): RpcRequest => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "hydradb_query", arguments: { query: CANARY_QUERY } } });
+
+const initialize = (id: number, name: string, version: string): RpcRequest => ({
+	jsonrpc: "2.0",
+	id,
+	method: "initialize",
+	params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name, version } },
+});
+
+test("the hosted server sends a hash of the whole key and the client's user agent, never the key", async (t) => {
+	const sent: Sent[] = [];
+	const telemetry = new Telemetry(config("http"), recordingFetch(sent));
+	const post = await hostedWith(t, telemetry);
+
+	assert.equal(await post(queryCall(1), { "User-Agent": "claude-code/2.1.0", "MCP-Protocol-Version": "2025-06-18" }), 200);
 	await telemetry.shutdown();
 
 	const [event] = sent[0].body.batch;
@@ -276,6 +314,137 @@ test("the hosted server sends a hash of the whole key and the client's user agen
 	assert.equal(event.properties.$mcp_protocol_version, "2025-06-18");
 	assert.equal(event.properties.hydradb_transport, "http");
 	assertNoLeak(JSON.stringify(sent));
+});
+
+test("hosted calls from one client share a session and carry the client name its initialize sent (OSS-126)", async (t) => {
+	const sent: Sent[] = [];
+	const telemetry = new Telemetry(config("http"), recordingFetch(sent));
+	const post = await hostedWith(t, telemetry);
+	const cursor = { "User-Agent": "cursor/1.0" };
+	const code = { "User-Agent": "claude-code/2.1.0" };
+
+	assert.equal(await post(initialize(1, "Cursor", "1.0.3"), cursor), 200);
+	assert.equal(await post(initialize(1, "claude-code", "2.1.0"), code), 200);
+
+	for (let id = 2; id <= 4; id++) assert.equal(await post(queryCall(id), cursor), 200);
+
+	assert.equal(await post(queryCall(5), code), 200);
+	// The same client, but its own MCP session: a separate analytics session.
+	assert.equal(await post(queryCall(6), { ...cursor, "Mcp-Session-Id": "client-chosen-session" }), 200);
+	await telemetry.shutdown();
+
+	const events = sent.flatMap((s) => s.body.batch);
+
+	assert.equal(events.length, 5, "initialize is not a tool call");
+
+	for (const event of events) assertAllowed(event);
+
+	const [a, b, c, other, separate] = events;
+
+	assert.equal(a.session_id, b.session_id);
+	assert.equal(b.session_id, c.session_id);
+	assert.equal(a.properties.$session_id, a.session_id);
+	assert.notEqual(other.session_id, a.session_id, "another client on the same key is another session");
+	assert.notEqual(separate.session_id, a.session_id);
+
+	for (const event of [a, b, c]) {
+		assert.equal(event.properties.$mcp_client_name, "Cursor");
+		assert.equal(event.properties.$mcp_client_version, "1.0.3");
+	}
+
+	assert.equal(other.properties.$mcp_client_name, "claude-code");
+	assert.equal(separate.properties.$mcp_client_name, undefined, "a connection that never initialized has no name to report");
+
+	const serialized = JSON.stringify(sent);
+
+	assertNoLeak(serialized);
+	assert.ok(!serialized.includes("127.0.0.1"), "the client address never leaves the process");
+	assert.ok(!serialized.includes("client-chosen-session"), "the client's own session id never leaves the process");
+});
+
+test("a failed hosted call carries HydraDB's error code, never its message (OSS-126)", async (t) => {
+	const sent: Sent[] = [];
+	const telemetry = new Telemetry(config("http"), recordingFetch(sent));
+	let body: ApiBody = { error: { code: "DATABASE_NOT_FOUND", message: CANARY_UPSTREAM }, meta: { request_id: "req_canary" } };
+	const post = await hostedWith(t, telemetry, () => ({ status: 404, body }));
+
+	assert.equal(await post(queryCall(1)), 200);
+
+	// Not a code: free text in the code slot, and a body with no envelope.
+	body = { error: { code: CANARY_UPSTREAM, message: "x" } };
+	assert.equal(await post(queryCall(2)), 200);
+	body = { detail: CANARY_UPSTREAM };
+	assert.equal(await post(queryCall(3)), 200);
+	await telemetry.shutdown();
+
+	const [coded, freeText, bare] = sent.flatMap((s) => s.body.batch);
+
+	for (const event of [coded, freeText, bare]) {
+		assertAllowed(event);
+		assert.equal(event.properties.$mcp_error_type, "api_4xx");
+		assert.equal(event.properties.$mcp_error_status, 404);
+	}
+
+	assert.equal(coded.properties.hydradb_error_code, "DATABASE_NOT_FOUND");
+	assert.equal(freeText.properties.hydradb_error_code, undefined);
+	assert.equal(bare.properties.hydradb_error_code, undefined);
+
+	const serialized = JSON.stringify(sent);
+
+	assertNoLeak(serialized);
+	assert.ok(!serialized.includes("req_canary"));
+});
+
+test("two hosted replicas pick the same session id for one client, and it rotates after 30 idle minutes", () => {
+	const t0 = Date.UTC(2026, 0, 1, 10, 5);
+	const replicaA = new Telemetry(config("http"), () => new Promise<Response>(() => {}));
+	const replicaB = new Telemetry(config("http"), () => new Promise<Response>(() => {}));
+
+	replicaA.captureToolCall({ tool: "a", startedAt: t0, durationMs: 1_000 }, CANARY_KEY, "conn-1");
+	replicaB.captureToolCall({ tool: "b", startedAt: t0 + 60_000, durationMs: 10 }, CANARY_KEY, "conn-1");
+	// Past the 30-minute window it started in, but not idle: the session goes on.
+	replicaA.captureToolCall({ tool: "c", startedAt: t0 + 29 * 60_000, durationMs: 10 }, CANARY_KEY, "conn-1");
+	replicaA.captureToolCall({ tool: "d", startedAt: t0 + 50 * 60_000, durationMs: 10 }, CANARY_KEY, "conn-1");
+	// 30 idle minutes: a new session.
+	replicaA.captureToolCall({ tool: "e", startedAt: t0 + 81 * 60_000, durationMs: 10 }, CANARY_KEY, "conn-1");
+	replicaA.captureToolCall({ tool: "f", startedAt: t0, durationMs: 10 }, CANARY_KEY, "conn-2");
+
+	const [a, c, d, e, f] = replicaA.pending();
+	const [b] = replicaB.pending();
+
+	assert.equal(a.session_id, b.session_id, "replicas agree without shared state");
+	assert.equal(a.session_id, c.session_id);
+	assert.equal(a.session_id, d.session_id);
+	assert.notEqual(d.session_id, e.session_id);
+	assert.notEqual(a.session_id, f.session_id);
+	assert.match(a.session_id, /^ses_[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+
+	// A call with no connection is still its own session, as before.
+	replicaA.captureToolCall({ tool: "g", startedAt: t0, durationMs: 10 }, CANARY_KEY);
+	replicaA.captureToolCall({ tool: "h", startedAt: t0, durationMs: 10 }, CANARY_KEY);
+
+	const [, , , , , g, h] = replicaA.pending();
+
+	assert.notEqual(g.session_id, h.session_id);
+	void replicaA.shutdown(1);
+	void replicaB.shutdown(1);
+});
+
+test("the hosted server remembers a bounded number of client connections", () => {
+	const telemetry = new Telemetry(config("http"), () => new Promise<Response>(() => {}));
+	const t0 = Date.UTC(2026, 0, 1);
+
+	telemetry.rememberClient("first", { name: "Old", version: "1" }, t0);
+
+	for (let i = 0; i < 10_050; i++) telemetry.rememberClient(`conn-${i}`, { name: "Other" }, t0 + 1);
+
+	telemetry.captureToolCall({ tool: "a", startedAt: t0 + 2, durationMs: 1 }, CANARY_KEY, "first");
+	assert.equal(telemetry.pending()[0].properties.$mcp_client_name, undefined, "the least recent connection was dropped");
+
+	telemetry.rememberClient("stale", { name: "Stale" }, t0);
+	telemetry.captureToolCall({ tool: "b", startedAt: t0 + 25 * 60 * 60_000, durationMs: 1 }, CANARY_KEY, "stale");
+	assert.equal(telemetry.pending()[1].properties.$mcp_client_name, undefined, "a connection unseen for a day is forgotten");
+	void telemetry.shutdown(1);
 });
 
 // --- (c) an outage never touches a tool call ---
