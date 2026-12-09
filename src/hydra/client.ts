@@ -32,7 +32,7 @@ import {
 	type RetrySafety,
 	withRetries,
 } from "./retry.js";
-import { type RawTransport, mcpHeaders, newRawTransport, sendRaw } from "./transport.js";
+import { type RawTransport, mcpHeaders, newRawTransport, sendRaw, tracedFetch } from "./transport.js";
 
 export type ContextKind = "memory" | "knowledge";
 
@@ -1133,6 +1133,8 @@ export class ContextResource extends Resource {
 		if (!this.raw) throw new Error("include_table_sql and table_limit need an HTTP transport.");
 		const raw = this.raw;
 
+		const send = tracedFetch(raw.fetchFn);
+
 		const fetchFn: typeof fetch = (input, init) => {
 			const body = z.record(z.string(), z.unknown()).parse(JSON.parse(String(init?.body)));
 
@@ -1140,7 +1142,7 @@ export class ContextResource extends Resource {
 
 			if (params.tableLimit != null) body.table_limit = params.tableLimit;
 
-			return (raw.fetchFn ?? fetch)(input, { ...init, body: JSON.stringify(body) });
+			return send(input, { ...init, body: JSON.stringify(body) });
 		};
 
 		return new HydraDBClient({
@@ -2289,6 +2291,7 @@ export class HydraDB {
 				// overridden — level and silencing keep the SDK's own defaults.
 				logging: { logger: STDERR_LOGGER },
 				headers: mcpHeaders(config),
+				fetch: tracedFetch(),
 			});
 
 		this.token = config.token;

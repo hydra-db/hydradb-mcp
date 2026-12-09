@@ -9,6 +9,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, test, type TestContext } from "node:test";
@@ -26,9 +27,9 @@ import {
 	TELEMETRY_PROPERTIES,
 	Telemetry,
 	type TelemetryConfig,
-	keyHash,
 	resolveTelemetryConfig,
 } from "../src/telemetry.js";
+import { SERVER_VERSION } from "../src/version.js";
 
 // Values that must never reach PostHog. Each one is put where a leak could carry it.
 const CANARY_QUERY = "canary-query-7f3a who owns the payroll migration";
@@ -81,36 +82,43 @@ const ok = () => new Response(JSON.stringify({ success: true, data: { chunks: []
 
 const fails = (status: number) => () => new Response(JSON.stringify({ detail: CANARY_UPSTREAM }), { status, headers: { "content-type": "application/json" } });
 
-function assertNoLeak(serialized: string): void {
-	for (const canary of [CANARY_QUERY, "canary-query", CANARY_DB, CANARY_KEY, apiKeyId(CANARY_KEY), "canarysecret", CANARY_UPSTREAM]) {
+/** `publicKeyId`: the hosted server may send the key id HydraDB named, never one it derived itself. */
+function assertNoLeak(serialized: string, publicKeyId = false): void {
+	const canaries = [CANARY_QUERY, "canary-query", CANARY_DB, CANARY_KEY, "canarysecret", CANARY_UPSTREAM];
+
+	for (const canary of publicKeyId ? canaries : [...canaries, apiKeyId(CANARY_KEY)]) {
 		assert.ok(!serialized.includes(canary), `PostHog payload leaks ${canary}`);
 	}
+
+	assert.doesNotMatch(serialized, /"key_[0-9a-f]+"/, "a key hash is never an id");
 }
 
-function assertAllowed(event: CaptureEvent): void {
+function assertAllowed(event: CaptureEvent, person = false): void {
 	assert.deepEqual(Object.keys(event).sort(), ["distinct_id", "event", "options", "properties", "session_id", "timestamp", "uuid"]);
 
 	for (const key of Object.keys(event.properties)) assert.ok(ALLOWED.has(key), `unexpected property ${key}`);
 
-	assert.deepEqual(event.options, { process_person_profile: false });
+	assert.deepEqual(event.options, { process_person_profile: person });
 }
 
 // --- (a) configuration ---
 
 test("telemetry is off unless configured, and stdio needs an explicit opt-in", () => {
 	const token = { POSTHOG_PROJECT_TOKEN: "phc_x" };
+	const staging = { POSTHOG_KEY_STAGING: "phc_stage" };
 
 	assert.equal(resolveTelemetryConfig({}, "stdio"), undefined);
 	assert.equal(resolveTelemetryConfig({}, "http"), undefined);
 	assert.equal(resolveTelemetryConfig(token, "stdio"), undefined, "a token alone never turns stdio on");
 	assert.equal(resolveTelemetryConfig({ HYDRADB_TELEMETRY: "1" }, "stdio"), undefined, "no token, nothing to send to");
 	assert.deepEqual(resolveTelemetryConfig({ ...token, HYDRADB_TELEMETRY: "1" }, "stdio"), { token: "phc_x", host: "https://us.i.posthog.com", transport: "stdio", appEnv: "customer_hosted" });
-	assert.deepEqual(resolveTelemetryConfig(token, "http"), { token: "phc_x", host: "https://us.i.posthog.com", transport: "http", appEnv: "development" });
-	assert.equal(resolveTelemetryConfig({ ...token, HYDRADB_TELEMETRY: "0" }, "http"), undefined, "0 turns the hosted server off");
+	assert.equal(resolveTelemetryConfig({ ...staging, POSTHOG_KEY_PROD: "phc_prod", HYDRADB_TELEMETRY: "1" }, "stdio"), undefined, "stdio never sends to HydraDB's projects");
+	assert.deepEqual(resolveTelemetryConfig(staging, "http"), { token: "phc_stage", host: "https://us.i.posthog.com", transport: "http", appEnv: "development" });
+	assert.equal(resolveTelemetryConfig({ ...staging, HYDRADB_TELEMETRY: "0" }, "http"), undefined, "0 turns the hosted server off");
 	assert.equal(resolveTelemetryConfig({ ...token, HYDRADB_TELEMETRY: "1", DO_NOT_TRACK: "1" }, "stdio"), undefined);
-	assert.equal(resolveTelemetryConfig({ ...token, POSTHOG_HOST: "http://ph.example.com" }, "http"), undefined, "the token never goes over plain http");
-	assert.equal(resolveTelemetryConfig({ ...token, POSTHOG_HOST: "not a url" }, "http"), undefined);
-	assert.equal(resolveTelemetryConfig({ ...token, POSTHOG_HOST: "https://eu.i.posthog.com/" }, "http")?.host, "https://eu.i.posthog.com");
+	assert.equal(resolveTelemetryConfig({ ...staging, POSTHOG_HOST: "http://ph.example.com" }, "http"), undefined, "the token never goes over plain http");
+	assert.equal(resolveTelemetryConfig({ ...staging, POSTHOG_HOST: "not a url" }, "http"), undefined);
+	assert.equal(resolveTelemetryConfig({ ...staging, POSTHOG_HOST: "https://eu.i.posthog.com/" }, "http")?.host, "https://eu.i.posthog.com");
 });
 
 test("a server without onToolCall reports nothing and calls behave as before", async (t) => {
@@ -142,20 +150,34 @@ test("a server without onToolCall reports nothing and calls behave as before", a
 	await server.close();
 });
 
-test("hosted analytics use the deployment token and label events from the public MCP origin", () => {
-	const env = {
-		NODE_ENV: "production",
-		HYDRADB_OAUTH_ISSUER: "https://dashboard.hydradb.com",
-	};
+test("the hosted server sends to the production project only from production", () => {
+	const keys = { POSTHOG_KEY_PROD: "phc_prod", POSTHOG_KEY_STAGING: "phc_stage" };
+	const build = { NODE_ENV: "production" };
+	const mcp = { ...build, HYDRADB_MCP_PUBLIC_URL: "https://mcp.hydradb.com/" };
 
-	const prod = { ...env, HYDRADB_MCP_PUBLIC_URL: "https://mcp.hydradb.com/", POSTHOG_PROJECT_TOKEN: "phc_prod" };
-	const stage = { ...env, HYDRADB_MCP_PUBLIC_URL: "https://staging.example.test", POSTHOG_PROJECT_TOKEN: "phc_stage" };
+	const cases: [string, Record<string, string>, string | undefined, string | undefined][] = [
+		["APP_ENV production", { ...keys, APP_ENV: "production" }, "phc_prod", "production"],
+		["APP_ENV is read without case or spaces", { ...keys, APP_ENV: " Production " }, "phc_prod", "production"],
+		["APP_ENV staging", { ...keys, ...mcp, APP_ENV: "staging" }, "phc_stage", "staging"],
+		["APP_ENV preview", { ...keys, APP_ENV: "preview" }, "phc_stage", "preview"],
+		["APP_ENV development", { ...keys, APP_ENV: "development" }, "phc_stage", "development"],
+		["APP_ENV customer_hosted", { ...keys, ...mcp, APP_ENV: "customer_hosted" }, undefined, undefined],
+		["staging never borrows the production key", { POSTHOG_KEY_PROD: "phc_prod", APP_ENV: "staging" }, undefined, undefined],
+		["staging never reads the legacy token", { POSTHOG_PROJECT_TOKEN: "phc_legacy", APP_ENV: "staging" }, undefined, undefined],
+		["today's production values: legacy token on mcp.hydradb.com", { ...mcp, POSTHOG_PROJECT_TOKEN: "phc_legacy" }, "phc_legacy", "production"],
+		["POSTHOG_KEY_PROD wins over the legacy token", { ...mcp, ...keys, POSTHOG_PROJECT_TOKEN: "phc_legacy" }, "phc_prod", "production"],
+		["a production build on another origin is a customer's", { ...keys, ...build, HYDRADB_MCP_PUBLIC_URL: "https://mcp.acme.example" }, undefined, undefined],
+		["a production build with no public URL is a customer's", { ...keys, ...build, POSTHOG_PROJECT_TOKEN: "phc_legacy" }, undefined, undefined],
+		["a dev server", { ...keys, HYDRADB_MCP_PUBLIC_URL: "https://mcp.hydradb.com" }, "phc_stage", "development"],
+		["an unknown APP_ENV falls back to the deployment", { ...keys, ...mcp, APP_ENV: "prod" }, "phc_prod", "production"],
+	];
 
-	assert.equal(resolveTelemetryConfig(prod, "http")?.token, "phc_prod");
-	assert.equal(resolveTelemetryConfig(prod, "http")?.appEnv, "production");
-	assert.equal(resolveTelemetryConfig(stage, "http")?.token, "phc_stage");
-	assert.equal(resolveTelemetryConfig(stage, "http")?.appEnv, "staging");
-	assert.equal(resolveTelemetryConfig({ ...stage, POSTHOG_PROJECT_TOKEN: undefined }, "http"), undefined);
+	for (const [label, env, token, appEnv] of cases) {
+		const resolved = resolveTelemetryConfig(env, "http");
+
+		assert.equal(resolved?.token, token, label);
+		assert.equal(resolved?.appEnv, appEnv, label);
+	}
 });
 
 // --- (b) only the allowed properties ---
@@ -228,13 +250,34 @@ test("an argument error thrown by a tool is classed by its error name, not its m
 	assertNoLeak(JSON.stringify(sent));
 });
 
-test("the hosted server sends the key hash and recognized client family without raw headers", async (t) => {
-	const sent: Sent[] = [];
-	const telemetry = new Telemetry(config("http"), recordingFetch(sent));
+const OTHER_KEY = "sk_live_otherkey.othersecret77";
+
+const REQUEST_ID = "5b2f1c3e-8d4a-4f6b-9a1e-2c7d8e9f0a1b";
+
+/**
+ * The hosted MCP on a real port, in front of a stand-in HydraDB API that
+ * answers like the real one: a request id on every answer, and the caller's
+ * account on answers to MCP requests. CANARY_KEY has a user; OTHER_KEY has none.
+ */
+async function hostedServer(t: TestContext, telemetry: Telemetry) {
+	const apiRequests: http.IncomingHttpHeaders[] = [];
 
 	const api = http.createServer((req, res) => {
 		req.resume();
-		res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ success: true, data: { chunks: [] } }));
+		apiRequests.push(req.headers);
+
+		const canary = req.headers.authorization === `Bearer ${CANARY_KEY}`;
+		const headers: http.OutgoingHttpHeaders = { "content-type": "application/json", "X-Request-ID": REQUEST_ID };
+
+		if (req.headers["x-hydradb-source"] === "mcp") {
+			headers["X-HydraDB-Workspace-Id"] = canary ? "ws_canary1" : "ws_other22";
+			headers["X-HydraDB-Api-Key-Id"] = apiKeyId(canary ? CANARY_KEY : OTHER_KEY);
+			headers["X-HydraDB-Internal"] = canary ? "false" : "true";
+
+			if (canary) headers["X-HydraDB-User-Id"] = "user-7a1";
+		}
+
+		res.writeHead(200, headers).end(JSON.stringify({ success: true, data: { chunks: [] } }));
 	});
 
 	await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", resolve));
@@ -265,37 +308,113 @@ test("the hosted server sends the key hash and recognized client family without 
 		api.close();
 	});
 
-	const response = await fetch(`http://127.0.0.1:${port}/mcp`, {
-		method: "POST",
-		headers: {
-			Authorization: `Bearer ${CANARY_KEY}`,
-			"X-HydraDB-Database": CANARY_DB,
-			"X-HydraDB-Collection": "docs",
-			"Content-Type": "application/json",
-			Accept: "application/json, text/event-stream",
-			"User-Agent": `claude-code/2.1.0 ${CANARY_KEY}`,
-			"X-Anthropic-Client": CANARY_KEY,
-			"MCP-Protocol-Version": "2025-06-18",
-		},
-		body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "hydradb_query", arguments: { query: CANARY_QUERY } } }),
-	});
+	/** One tools/call over HTTP, from Claude Code, with the key in every header a client controls. */
+	const call = async (key: string, name: string, args: Record<string, string | string[]>) => {
+		const response = await fetch(`http://127.0.0.1:${port}/mcp`, {
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${key}`,
+				"X-HydraDB-Database": CANARY_DB,
+				"X-HydraDB-Collection": "docs",
+				"Content-Type": "application/json",
+				Accept: "application/json, text/event-stream",
+				"User-Agent": `claude-code/2.1.0 ${key}`,
+				"X-Anthropic-Client": key,
+				"MCP-Protocol-Version": "2025-06-18",
+			},
+			body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+		});
 
-	assert.equal(response.status, 200);
-	await response.text();
+		assert.equal(response.status, 200);
+		await response.text();
+	};
+
+	return { call, apiRequests };
+}
+
+test("a hosted tool call is attributed to the key's account and the PostHog request carries no credential", async (t) => {
+	const sent: Sent[] = [];
+	const telemetry = new Telemetry(config("http"), recordingFetch(sent));
+	const hosted = await hostedServer(t, telemetry);
+
+	await hosted.call(CANARY_KEY, "hydradb_query", { query: CANARY_QUERY });
+	// Refused by the tool before any API request: only the cached account can attribute it.
+	await hosted.call(CANARY_KEY, "hydradb_list", { kind: "knowledge", ids: [CANARY_QUERY], source_ids: [CANARY_DB] });
+	await hosted.call(OTHER_KEY, "hydradb_query", { query: CANARY_QUERY });
 	await telemetry.shutdown();
 
-	const [event] = sent[0].body.batch;
+	assert.ok(hosted.apiRequests.length > 0);
 
-	assertAllowed(event);
-	assert.equal(event.distinct_id, keyHash(CANARY_KEY));
-	assert.notEqual(event.distinct_id, keyHash(apiKeyId(CANARY_KEY)), "a public id alone must not identify the caller");
-	assert.match(event.distinct_id, /^key_[0-9a-f]{32}$/);
-	assert.equal(event.properties.$mcp_client_name, "claude-code");
-	assert.equal(event.properties.$mcp_client_user_agent, undefined);
-	assert.equal(event.properties.$mcp_protocol_version, "2025-06-18");
-	assert.equal(event.properties.hydradb_transport, "http");
-	assert.equal(event.properties.app_env, "staging");
-	assertNoLeak(JSON.stringify(sent));
+	for (const headers of hosted.apiRequests) assert.equal(headers["x-hydradb-client"], `hydradb-mcp/${SERVER_VERSION}`);
+
+	const serialized = JSON.stringify(sent.map(({ url, headers, body }) => ({ url, headers: Object.fromEntries(headers), body })));
+	const [answered, refused, other] = sent.flatMap((request) => request.body.batch);
+
+	assert.equal(sent[0].headers.get("authorization"), "Bearer phc_test_token", "PostHog sees only its project key");
+
+	assertAllowed(answered, true);
+	assert.equal(answered.distinct_id, "user-7a1");
+	assert.deepEqual(
+		{ ...answered.properties, $mcp_duration_ms: 0 },
+		{
+			$mcp_source: "posthog_mcp_analytics",
+			$session_id: answered.session_id,
+			$mcp_server_name: "hydradb-mcp",
+			$mcp_server_version: SERVER_VERSION,
+			$mcp_tool_name: "hydradb_query",
+			$mcp_resource_name: "hydradb_query",
+			$mcp_is_error: false,
+			$mcp_duration_ms: 0,
+			$mcp_client_name: "claude-code",
+			$mcp_protocol_version: "2025-06-18",
+			$lib: "hydradb-mcp",
+			$lib_version: SERVER_VERSION,
+			$geoip_disable: true,
+			hydradb_transport: "http",
+			app_env: "staging",
+			mcp_session_id: answered.session_id,
+			request_id: REQUEST_ID,
+			workspace_id: "ws_canary1",
+			user_id: "user-7a1",
+			api_key_id: apiKeyId(CANARY_KEY),
+			is_internal: false,
+			$groups: { workspace: "ws_canary1" },
+		},
+	);
+
+	assertAllowed(refused, true);
+	assert.equal(refused.properties.$mcp_error_type, "Error");
+	assert.equal(refused.distinct_id, "user-7a1");
+	assert.equal(refused.properties.workspace_id, "ws_canary1");
+	assert.equal(refused.properties.request_id, undefined, "no API request, no request id");
+	assert.equal(refused.properties.mcp_session_id, answered.properties.mcp_session_id, "one caller's calls share a session");
+
+	assertAllowed(other);
+	assert.equal(other.distinct_id, "ws_other22", "a key with no user counts for its workspace");
+	assert.equal(other.properties.user_id, undefined);
+	assert.equal(other.properties.is_internal, true);
+	assert.deepEqual(other.properties.$groups, { workspace: "ws_other22" });
+	assert.notEqual(other.properties.mcp_session_id, answered.properties.mcp_session_id);
+
+	assertNoLeak(serialized, true);
+	assert.ok(!serialized.includes("othersecret"), "PostHog payload leaks the second key");
+
+	for (const credential of [CANARY_KEY, OTHER_KEY]) {
+		const hash = createHash("sha256").update(`hydradb-mcp:${credential}`).digest("hex");
+
+		assert.ok(!serialized.includes(hash.slice(0, 16)), "the caller hash stays in the process");
+	}
+});
+
+test("event properties pass the shared sanitizer", () => {
+	const telemetry = new Telemetry(config("http"), () => new Promise<Response>(() => {}));
+
+	telemetry.captureToolCall({ tool: "hydradb_query", startedAt: Date.now(), durationMs: 1, requestId: "https://api.example/x?token=secret#frag" }, CANARY_KEY);
+
+	const [event] = telemetry.pending();
+
+	assert.equal(event.properties.request_id, "https://api.example/x");
+	void telemetry.shutdown(1);
 });
 
 // --- (c) an outage never touches a tool call ---

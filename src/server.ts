@@ -26,8 +26,10 @@ import {
 	assertDatabaseAllowed,
 	hasEntries,
 	requireDatabase,
+	traceApiCalls,
 } from "./hydra/index.js";
 import type {
+	ApiTrace,
 	ContextKind,
 	AppKnowledgeItem,
 	CreateDatabaseParams,
@@ -3958,6 +3960,7 @@ export function createHydraDBServer(
 		started: number,
 		failure: ToolFailure | undefined,
 		extra: ToolExtra | undefined,
+		api: ApiTrace,
 	): void {
 		if (options.onToolCall == null) return;
 
@@ -3975,6 +3978,8 @@ export function createHydraDBServer(
 				clientVersion: client?.version,
 				protocolVersion: header(headers, "mcp-protocol-version"),
 				userAgent: header(headers, "user-agent"),
+				requestId: api.requestId,
+				account: api.account,
 			});
 		} catch (error) {
 			logger.debug("tool call report failed", { error: error instanceof Error ? error.name : "unknown" });
@@ -4176,10 +4181,11 @@ export function createHydraDBServer(
 			let budget: AbortSignal | undefined;
 			let raw: Error | undefined;
 			let reported = false;
+			const api: ApiTrace = {};
 
 			const report = (failure: ToolFailure | undefined) => {
 				reported = true;
-				reportToolCall(name, startedAt, started, failure, extra);
+				reportToolCall(name, startedAt, started, failure, extra, api);
 			};
 
 			try {
@@ -4195,7 +4201,7 @@ export function createHydraDBServer(
 							// Keep what the tool threw: the wrappers below replace it with a plain Error.
 							const run = async () => {
 								try {
-									return await handler(args, { ...extra, signal });
+									return await traceApiCalls(api, () => handler(args, { ...extra, signal }));
 								} catch (error) {
 									if (error instanceof Error) raw = error;
 									throw error;

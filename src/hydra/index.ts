@@ -98,10 +98,10 @@ export {
 
 export { unwrap } from "./envelope.js";
 
-export { DEFAULT_BASE_URL, apiKeyId, newRawTransport, sendRaw } from "./transport.js";
+export { DEFAULT_BASE_URL, apiKeyId, newRawTransport, sendRaw, traceApiCalls } from "./transport.js";
 
 export { DeadlineExceeded, markDeadline, parseRetryAfter, withRetries } from "./retry.js";
 
 export type { CallBudget, RetrySafety } from "./retry.js";
 
-export type { RawTransport } from "./transport.js";
+export type { ApiAccount, ApiTrace, RawTransport } from "./transport.js";

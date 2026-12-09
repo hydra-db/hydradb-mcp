@@ -14,9 +14,10 @@
  *
  * What goes out is only what {@link TELEMETRY_PROPERTIES} lists: the tool
  * name, the timing, a bounded failure class, the server and client versions,
- * and on the hosted server a one-way hash of the API key. Never an argument
- * value, query text, content, a result, an error message, a key or a
- * database name.
+ * HydraDB's request id, and the workspace, user and public key id HydraDB
+ * names for the caller's key. Never an argument value, query text, content, a
+ * result, an error message, a secret or a database name. Every event also
+ * passes the shared analytics sanitizer.
  *
  * Sending never touches the tool call: capture only queues the event; a
  * timer sends the queue in the background, each send has a short timeout, and
@@ -27,14 +28,19 @@
 import { createHash, randomBytes } from "node:crypto";
 
 import { httpUrl, type EnvSource } from "./config.js";
+import type { ApiAccount } from "./hydra/index.js";
 import { logger } from "./logger.js";
+import { quote } from "./quote.js";
+import { type AnalyticsProperties, sanitize } from "./sanitize.js";
 import { SERVER_VERSION } from "./version.js";
 
 export const DEFAULT_POSTHOG_HOST = "https://us.i.posthog.com";
 
 export type TelemetryTransport = "stdio" | "http";
 
-type AppEnv = "production" | "staging" | "development" | "customer_hosted";
+export const APP_ENVS = ["production", "staging", "development", "preview", "customer_hosted"] as const;
+
+export type AppEnv = (typeof APP_ENVS)[number];
 
 const PRODUCTION_ORIGIN = "https://mcp.hydradb.com";
 
@@ -59,6 +65,10 @@ export interface ToolCall {
 	clientVersion?: string;
 	protocolVersion?: string;
 	userAgent?: string;
+	/** The id HydraDB gave the call's last API request: the join key to its logs. */
+	requestId?: string;
+	/** The caller's account, as HydraDB named it in its answers to this call. */
+	account?: ApiAccount;
 }
 
 /** Every property an event can carry. A test fails if an event has any other. */
@@ -81,11 +91,18 @@ export const TELEMETRY_PROPERTIES = [
 	"$geoip_disable",
 	"hydradb_transport",
 	"app_env",
+	"mcp_session_id",
+	"request_id",
+	"workspace_id",
+	"user_id",
+	"api_key_id",
+	"is_internal",
+	"$groups",
 ] as const;
 
 type PropertyName = (typeof TELEMETRY_PROPERTIES)[number];
 
-type EventProperties = Partial<Record<PropertyName, string | number | boolean>>;
+type EventProperties = Partial<Record<PropertyName, string | number | boolean | { workspace: string }>>;
 
 export interface CaptureEvent {
 	event: "$mcp_tool_call";
@@ -93,8 +110,9 @@ export interface CaptureEvent {
 	distinct_id: string;
 	timestamp: string;
 	session_id: string;
-	options: { process_person_profile: false };
-	properties: EventProperties;
+	/** Person profiles only for a user id; a workspace or session id is not a person. */
+	options: { process_person_profile: boolean };
+	properties: AnalyticsProperties;
 }
 
 const SERVER_NAME = "hydradb-mcp";
@@ -116,6 +134,12 @@ const SHUTDOWN_TIMEOUT_MS = 2_000;
 /** PostHog's rule for one-client connections: a new session after 30 idle minutes. */
 const SESSION_IDLE_MS = 30 * 60_000;
 
+/** How long the account HydraDB named for a key stands in for calls that got no answer. */
+const ACCOUNT_TTL_MS = 10 * 60_000;
+
+/** Callers whose account and session are remembered; the least recent goes first. */
+const MAX_CALLERS = 5_000;
+
 const ON = new Set(["1", "true", "on", "yes"]);
 
 const OFF = new Set(["0", "false", "off", "no"]);
@@ -127,7 +151,9 @@ const OFF = new Set(["0", "false", "off", "no"]);
  * - stdio (a user's own machine): off unless `HYDRADB_TELEMETRY=1` AND
  *   `POSTHOG_PROJECT_TOKEN` are both set. A token alone, perhaps left in the
  *   shell for another app, never turns it on.
- * - HTTP uses the `POSTHOG_PROJECT_TOKEN` supplied by its deployment.
+ * - HTTP picks the project from its {@link AppEnv}: `POSTHOG_KEY_PROD` only in
+ *   production, `POSTHOG_KEY_STAGING` in staging, development and preview, and
+ *   nothing on a customer's own deployment.
  */
 export function resolveTelemetryConfig(
 	env: EnvSource,
@@ -139,10 +165,11 @@ export function resolveTelemetryConfig(
 
 	if (transport === "stdio" && !ON.has(choice)) return undefined;
 
-	const token = env.POSTHOG_PROJECT_TOKEN?.trim();
+	const appEnv = getAppEnv(env, transport);
+	const token = projectKey(env, transport, appEnv);
 
 	if (!token) {
-		if (ON.has(choice)) logger.warn("HYDRADB_TELEMETRY is on but no PostHog project key is configured");
+		if (ON.has(choice)) logger.warn(`HYDRADB_TELEMETRY is on but no PostHog project key is configured for ${appEnv}`);
 		return undefined;
 	}
 
@@ -167,17 +194,42 @@ export function resolveTelemetryConfig(
 		return undefined;
 	}
 
-	return { token, host, transport, appEnv: getAppEnv(env, transport) };
+	return { token, host, transport, appEnv };
 }
 
+/**
+ * `APP_ENV` when it names one. Without it, a production build serving
+ * https://mcp.hydradb.com is production, another production build is a
+ * customer's own deployment, and anything else is development.
+ */
 function getAppEnv(env: EnvSource, transport: TelemetryTransport): AppEnv {
 	if (transport === "stdio") return "customer_hosted";
 
-	const publicOrigin = httpUrl(env.HYDRADB_MCP_PUBLIC_URL)?.origin;
+	const configured = env.APP_ENV?.trim().toLowerCase();
+	const named = APP_ENVS.find((appEnv) => appEnv === configured);
 
-	if (env.NODE_ENV !== "production" || !publicOrigin) return "development";
+	if (named) return named;
 
-	return publicOrigin === PRODUCTION_ORIGIN ? "production" : "staging";
+	if (configured) logger.warn(`APP_ENV ${quote(configured)} is not one of ${APP_ENVS.join(", ")}; it is ignored`);
+
+	if (env.NODE_ENV !== "production") return "development";
+
+	return httpUrl(env.HYDRADB_MCP_PUBLIC_URL)?.origin === PRODUCTION_ORIGIN ? "production" : "customer_hosted";
+}
+
+function projectKey(env: EnvSource, transport: TelemetryTransport, appEnv: AppEnv): string | undefined {
+	// On stdio the user opted in with their own project's key.
+	if (transport === "stdio") return env.POSTHOG_PROJECT_TOKEN?.trim();
+
+	switch (appEnv) {
+		case "production":
+			// POSTHOG_PROJECT_TOKEN is read until the production deployment sets POSTHOG_KEY_PROD.
+			return env.POSTHOG_KEY_PROD?.trim() || env.POSTHOG_PROJECT_TOKEN?.trim();
+		case "customer_hosted":
+			return undefined;
+		default:
+			return env.POSTHOG_KEY_STAGING?.trim();
+	}
 }
 
 const CLIENT_NAMES = new Set([
@@ -212,12 +264,20 @@ export function uuidv7(now = Date.now()): string {
 }
 
 /**
- * The pseudonymous caller id on the hosted server: a one-way hash of the
- * whole credential. Not of its public id: anyone who knows a key's public id
- * could send it with a wrong secret and have their calls counted as that key.
+ * Who a hosted call came from, for the account cache and the session: a
+ * one-way hash of the whole credential, never sent anywhere. Not its public
+ * id, which a caller with a wrong secret could also send.
  */
-export function keyHash(credential: string): string {
-	return `key_${createHash("sha256").update(`hydradb-mcp:${credential}`).digest("hex").slice(0, 32)}`;
+function callerKey(credential: string): string {
+	return createHash("sha256").update(`hydradb-mcp:${credential}`).digest("hex");
+}
+
+/** Set `key` as the most recent entry, dropping the least recent past {@link MAX_CALLERS}. */
+function remember<V>(entries: Map<string, V>, key: string, value: V): void {
+	entries.delete(key);
+	entries.set(key, value);
+
+	if (entries.size > MAX_CALLERS) entries.delete(entries.keys().next().value ?? key);
 }
 
 export class Telemetry {
@@ -227,7 +287,11 @@ export class Telemetry {
 
 	private readonly sends = new Set<Promise<void>>();
 
-	private session: { id: string; lastEnd: number } | undefined;
+	/** Per caller (one entry on stdio): the account HydraDB last named for its key. */
+	private readonly accounts = new Map<string, { account: ApiAccount; expires: number }>();
+
+	/** Per caller and client: the current session, by PostHog's 30-minute idle rule. */
+	private readonly sessions = new Map<string, { id: string; lastEnd: number }>();
 
 	private readonly timer: ReturnType<typeof setInterval>;
 
@@ -252,7 +316,7 @@ export class Telemetry {
 				return;
 			}
 
-			this.queue.push(this.toEvent(call, credential));
+			this.queue.push(this.toEvent(call, credential == null ? "" : callerKey(credential)));
 
 			if (this.queue.length >= FLUSH_AT) void this.flush();
 		} catch (error) {
@@ -308,23 +372,47 @@ export class Telemetry {
 		return this.queue;
 	}
 
-	private sessionFor(call: ToolCall): string {
-		// Stateless HTTP has no id that spans a client's requests: each call is its own session.
-		if (this.config.transport === "http") return `ses_${uuidv7(call.startedAt)}`;
-
+	/**
+	 * Stateless HTTP has no session id of its own, so a session is one caller's
+	 * calls from one client with no 30-minute gap. Each replica keeps its own.
+	 */
+	private sessionFor(call: ToolCall, caller: string): string {
+		const scope = `${caller}:${clientFamily(call) ?? ""}`;
 		const end = call.startedAt + call.durationMs;
+		const session = this.sessions.get(scope);
 
-		if (!this.session || call.startedAt - this.session.lastEnd >= SESSION_IDLE_MS) {
-			this.session = { id: `ses_${uuidv7(call.startedAt)}`, lastEnd: end };
-		} else {
-			this.session.lastEnd = Math.max(this.session.lastEnd, end);
+		if (session == null || call.startedAt - session.lastEnd >= SESSION_IDLE_MS) {
+			const fresh = { id: `ses_${uuidv7(call.startedAt)}`, lastEnd: end };
+
+			remember(this.sessions, scope, fresh);
+
+			return fresh.id;
 		}
 
-		return this.session.id;
+		session.lastEnd = Math.max(session.lastEnd, end);
+		remember(this.sessions, scope, session);
+
+		return session.id;
 	}
 
-	private toEvent(call: ToolCall, credential: string | undefined): CaptureEvent {
-		const sessionId = this.sessionFor(call);
+	/** The account this call's answers named, else the one last named for its key within the TTL. */
+	private accountFor(call: ToolCall, caller: string): ApiAccount | undefined {
+		const now = Date.now();
+
+		if (call.account != null) {
+			remember(this.accounts, caller, { account: call.account, expires: now + ACCOUNT_TTL_MS });
+
+			return call.account;
+		}
+
+		const known = this.accounts.get(caller);
+
+		return known != null && known.expires > now ? known.account : undefined;
+	}
+
+	private toEvent(call: ToolCall, caller: string): CaptureEvent {
+		const sessionId = this.sessionFor(call, caller);
+		const account = this.accountFor(call, caller);
 		const failed = call.errorType != null;
 
 		const properties: EventProperties = {
@@ -342,14 +430,21 @@ export class Telemetry {
 			$geoip_disable: true,
 			hydradb_transport: this.config.transport,
 			app_env: this.config.appEnv,
+			mcp_session_id: sessionId,
 		};
 
-		const optional: [PropertyName, string | number | undefined][] = [
+		const optional: [PropertyName, EventProperties[PropertyName]][] = [
 			["$mcp_error_type", failed ? call.errorType : undefined],
 			["$mcp_error_status", failed ? call.errorStatus : undefined],
 			["$mcp_client_name", clientFamily(call)],
 			["$mcp_client_version", clientVersion(call.clientVersion)],
 			["$mcp_protocol_version", protocolVersion(call.protocolVersion)],
+			["request_id", call.requestId],
+			["workspace_id", account?.workspaceId],
+			["user_id", account?.userId],
+			["api_key_id", account?.apiKeyId],
+			["is_internal", account?.isInternal],
+			["$groups", account == null ? undefined : { workspace: account.workspaceId }],
 		];
 
 		for (const [name, value] of optional) {
@@ -359,12 +454,12 @@ export class Telemetry {
 		return {
 			event: "$mcp_tool_call",
 			uuid: uuidv7(call.startedAt),
-			distinct_id: credential != null ? keyHash(credential) : sessionId,
+			// The person is the key's user; a key with none counts for its workspace.
+			distinct_id: account?.userId ?? account?.workspaceId ?? sessionId,
 			timestamp: new Date(call.startedAt).toISOString(),
 			session_id: sessionId,
-			// No person profiles: the id is a session or a key hash, not a person.
-			options: { process_person_profile: false },
-			properties,
+			options: { process_person_profile: account?.userId != null },
+			properties: sanitize(properties),
 		};
 	}
 

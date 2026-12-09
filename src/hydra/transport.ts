@@ -12,6 +12,7 @@
  * `fetchFn` is injectable for tests only; production never sets it.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 
 import { SERVER_VERSION } from "../version.js";
@@ -22,7 +23,76 @@ import { type RetrySafety, withRetries } from "./retry.js";
 /** The SDK's own default, restated so this file does not depend on importing it. */
 export const DEFAULT_BASE_URL = "https://api.hydradb.com";
 
-export const SOURCE_HEADERS = { "X-HydraDB-Source": "mcp" } as const;
+export const SOURCE_HEADERS = {
+	"X-HydraDB-Source": "mcp",
+	"X-HydraDB-Client": `hydradb-mcp/${SERVER_VERSION}`,
+} as const;
+
+/** The account HydraDB says a key belongs to, from the headers it answers MCP requests with. */
+export interface ApiAccount {
+	workspaceId: string;
+	userId?: string;
+	apiKeyId?: string;
+	isInternal?: boolean;
+}
+
+/** What one tool call's HydraDB answers said: the last request id and the caller's account. */
+export interface ApiTrace {
+	requestId?: string;
+	account?: ApiAccount;
+}
+
+const traces = new AsyncLocalStorage<ApiTrace>();
+
+/** Run `work` so every HydraDB answer it receives is noted on `trace`. */
+export function traceApiCalls<T>(trace: ApiTrace, work: () => T): T {
+	return traces.run(trace, work);
+}
+
+const HEADER_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
+
+function headerId(headers: Headers, name: string): string | undefined {
+	const value = headers.get(name);
+
+	return value != null && HEADER_ID.test(value) ? value : undefined;
+}
+
+/** Note one HydraDB answer on the running tool call's trace, if there is one. */
+function noteAnswer(headers: Headers): void {
+	const trace = traces.getStore();
+
+	if (trace == null) return;
+
+	trace.requestId = headerId(headers, "x-request-id") ?? trace.requestId;
+
+	const workspaceId = headerId(headers, "x-hydradb-workspace-id");
+
+	if (workspaceId == null) return;
+
+	const internal = headers.get("x-hydradb-internal");
+
+	trace.account = { workspaceId };
+
+	const userId = headerId(headers, "x-hydradb-user-id");
+	const apiKeyId = headerId(headers, "x-hydradb-api-key-id");
+
+	if (userId != null) trace.account.userId = userId;
+
+	if (apiKeyId != null) trace.account.apiKeyId = apiKeyId;
+
+	if (internal === "true" || internal === "false") trace.account.isInternal = internal === "true";
+}
+
+/** `fetch` that notes each HydraDB answer on the running tool call. */
+export function tracedFetch(inner?: typeof fetch): typeof fetch {
+	return async (input, init) => {
+		const response = await (inner ?? fetch)(input, init);
+
+		noteAnswer(response.headers);
+
+		return response;
+	};
+}
 
 export interface CallerIdentity {
 	token: string;
@@ -148,6 +218,8 @@ async function attemptRaw<T>(
 		if (body !== undefined) init.body = multipart ? body : JSON.stringify(body);
 
 		const response = await doFetch(`${t.baseUrl}${path}`, init);
+
+		noteAnswer(response.headers);
 
 		const text = await readBody(response, path, opts);
 		let parsed: unknown;

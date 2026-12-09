@@ -173,8 +173,8 @@ const HOST_HAS_PORT = /:\d*$/;
  * arbitrary allowlist, with no process-global state.
  */
 /**
- * `telemetry` (PostHog tool-call analytics) is process-wide; each request's
- * server reports into it with a one-way hash of the caller's key, never the key.
+ * `telemetry` (PostHog tool-call analytics) is process-wide. Each request's
+ * server reports into it with the caller's key, which it keeps only as a hash.
  */
 export function createHttpApp(config: HttpServerConfig, telemetry?: Telemetry): Express {
 	const { bindAddress, allowedOrigins, allowedHosts } = config;

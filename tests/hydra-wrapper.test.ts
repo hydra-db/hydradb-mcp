@@ -1720,6 +1720,7 @@ for (const [label, config, wantUser] of [
 			assert.equal(headers.get("x-hydradb-source"), "mcp", path);
 			assert.equal(headers.get("x-hydradb-mcp-user"), wantUser, path);
 			assert.equal(headers.get("x-hydradb-mcp-version"), SERVER_VERSION, path);
+			assert.equal(headers.get("x-hydradb-client"), `hydradb-mcp/${SERVER_VERSION}`, path);
 
 			for (const [name, value] of headers) {
 				if (name !== "authorization") assert.ok(!value.includes("SECRET"), `${path} leaks the key in ${name}`);
