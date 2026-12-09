@@ -49,10 +49,12 @@ export function sanitizeAnalyticsUrl(value: string): string {
 }
 
 function isProperties(value: AnalyticsValue): value is AnalyticsProperties {
+	// oxlint-disable-next-line anti-slop/no-runtime-typeof -- event properties are arbitrary JSON, so the walk branches on runtime shape.
 	return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function isText(value: AnalyticsValue): value is string {
+	// oxlint-disable-next-line anti-slop/no-runtime-typeof -- event properties are arbitrary JSON, so the walk branches on runtime shape.
 	return typeof value === "string";
 }
 

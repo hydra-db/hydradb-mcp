@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Hosted tool-call analytics name the caller. Each `$mcp_tool_call` carries
+  `workspace_id`, `user_id`, the public `api_key_id`, `$groups.workspace`,
+  `is_internal`, `mcp_session_id` and HydraDB's `request_id`, read from the
+  headers HydraDB answers the server's own requests with. `distinct_id` is the
+  key's user id, or its workspace id with no person profile; it is no longer a
+  hash of the key. On HTTP a session now spans one caller's calls from one
+  client, with PostHog's 30-minute idle rule.
+- The HTTP server picks its PostHog project from `APP_ENV`: `POSTHOG_KEY_PROD`
+  only in `production`, `POSTHOG_KEY_STAGING` in `staging`, `development` and
+  `preview`, and nothing in `customer_hosted`. A production build that is not
+  `https://mcp.hydradb.com` and sets no `APP_ENV` is `customer_hosted`, so a
+  self-hosted server that set `POSTHOG_PROJECT_TOKEN` stops sending until it
+  sets `APP_ENV` and a key. stdio keeps its opt-in with `HYDRADB_TELEMETRY=1`
+  and `POSTHOG_PROJECT_TOKEN`.
+- Every HydraDB request sends `X-HydraDB-Client: hydradb-mcp/<version>`, and
+  analytics events pass the sanitizer HydraDB shares across its products.
+
 ### Fixed
 
 - `hydradb_database_delete` said "deletion was deletion_scheduled". It now says
