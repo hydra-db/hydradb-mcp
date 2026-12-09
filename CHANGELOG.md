@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `hydradb_database_delete` said "deletion was deletion_scheduled". It now says
+  "Deletion of database X is scheduled", followed by the API message.
+- An E9003 ingest refusal said "Set upsert=true". The tool argument is
+  `overwrite`, so the text now says "Set `overwrite: true`".
+- `hydradb_delete` said "memorys", and a partial delete did not name the ids
+  that stayed. It now says "memories", names each id it did not delete with the
+  reason, and says which collection it looked in, so an id in another collection
+  is easy to find.
 - Tools now refuse arguments they do not take. Before, the server dropped an
   unknown argument and ran the call without it, although `tools/list` says
   `additionalProperties: false`. For example, `acl` on a text ingest was dropped,
