@@ -6279,10 +6279,14 @@ test("hydradb_relations does not offer a next page it cannot reach", async () =>
 	);
 
 	assert.match(text, /server returned no cursor/);
-	// OSS-120: more exist, as the text says; only the cursor is missing.
-	assert.equal(structured.has_more, true);
+	// More exist (`truncated`), but no cursor continues them, so `has_more` is false.
+	assert.equal(structured.truncated, true);
+	assert.equal(structured.has_more, false);
 	assert.equal(structured.next_cursor, null);
 	assert.equal(structured.next_args, undefined);
+	// The id was passed and the read was short of the largest limit: only `limit` can help.
+	assert.match(text, /To read more, raise `limit` \(up to 200\)\./);
+	assert.doesNotMatch(text, /pass an `id`/);
 	assert.equal(calls.filter((c) => c.method === "relations").length, 1, "a short page is not retried");
 });
 
@@ -6306,6 +6310,7 @@ test("hydradb_relations asks again with a larger limit when a full page has no c
 	assert.deepEqual(limits, [3, 12, 48]);
 	assert.equal(calls.filter((c) => c.method === "relations").length, 3);
 	assert.equal(structured.shown, 41);
+	assert.equal(structured.truncated, true);
 	assert.equal(structured.has_more, true);
 	assert.equal(structured.next_cursor, 1796335294.5);
 	assert.deepEqual(structured.next_args, { limit: 3, cursor: 1796335294.5 });
@@ -6314,21 +6319,64 @@ test("hydradb_relations asks again with a larger limit when a full page has no c
 });
 
 test("hydradb_relations stops asking again at the largest limit", async () => {
+	const ceiling = (args: { limit: number }) => {
+		const relations = Array.from({ length: args.limit }, (_, i) => triplet(`P${i}`, "works_at", "Acme"));
+
+		return Promise.resolve({ data: { relations, isTruncated: true }, success: true });
+	};
+
 	const limits: unknown[] = [];
 
 	const { text, structured } = await relationsCall({ limit: 150 }, (args: { limit: number }) => {
 		limits.push(args.limit);
 
-		const relations = Array.from({ length: args.limit }, (_, i) => triplet(`P${i}`, "works_at", "Acme"));
-
-		return Promise.resolve({ data: { relations, isTruncated: true }, success: true });
+		return ceiling(args);
 	});
 
 	assert.deepEqual(limits, [150, 200]);
 	assert.equal(structured.shown, 200);
-	assert.equal(structured.has_more, true);
+	// The list is cut at the largest limit: more exist, but nothing continues it.
+	assert.equal(structured.truncated, true);
+	assert.equal(structured.has_more, false);
 	assert.equal(structured.next_cursor, null);
-	assert.match(text, /server returned no cursor/);
+	assert.equal(structured.next_args, undefined);
+	assert.match(text, /server returned no cursor, so the list stops here/);
+	assert.match(text, /To read more, pass an `id` to narrow\./);
+	assert.doesNotMatch(text, /raise `limit`/, "the read already used the largest limit");
+
+	// With an id too, nothing the caller can change helps, and the text says so.
+	const withId = await relationsCall({ id: "doc-1", limit: 150 }, ceiling);
+
+	assert.equal(withId.structured.has_more, false);
+	assert.doesNotMatch(withId.text, /raise `limit`|pass an `id`/);
+	assert.match(withId.text, /already used the largest limit \(200\), so the rest cannot be read with this tool/);
+});
+
+// Every tool here pages by "follow `next_args` while `has_more`": a client
+// that does so must never be told there is more and given no way to get it.
+test("hydradb_relations never says has_more without next_args", async () => {
+	const tied = (n: number) => Array.from({ length: n }, (_, i) => triplet(`P${i}`, "works_at", "Acme"));
+
+	const pages = [
+		{ relations: tied(2), isTruncated: false },
+		{ relations: tied(2), isTruncated: true },
+		{ relations: tied(2), isTruncated: true, nextCursor: 1767225600.5 },
+		{ relations: [], isTruncated: true },
+		{ relations: [], isTruncated: true, nextCursor: 1767225600.5 },
+		{ relations: [], isTruncated: false },
+	];
+
+	for (const args of [{}, { id: "doc-1" }, { limit: 2 }, { limit: 200 }, { cursor: 1767225700.5 }]) {
+		for (const page of pages) {
+			const { isError, structured } = await relationsCall(args, page);
+			const label = `${JSON.stringify(args)} ${JSON.stringify({ ...page, relations: page.relations.length })}`;
+
+			assert.equal(isError, false, label);
+			assert.equal(structured.truncated, page.isTruncated, label);
+			assert.equal(structured.has_more, structured.next_args != null, label);
+			assert.equal(structured.has_more, structured.next_cursor != null, label);
+		}
+	}
 });
 
 test("hydradb_relations says when an item has no relations", async () => {
@@ -6361,7 +6409,8 @@ test("hydradb_relations does not call an empty truncated page the end", async ()
 	const noCursor = await relationsCall({ cursor: 1767225600.25 }, { relations: [], isTruncated: true });
 
 	assert.equal(noCursor.isError, false);
-	assert.equal(noCursor.structured.has_more, true);
+	assert.equal(noCursor.structured.truncated, true);
+	assert.equal(noCursor.structured.has_more, false);
 	assert.equal(noCursor.structured.next_cursor, null);
 	assert.doesNotMatch(noCursor.text, /No more relations/);
 	assert.match(noCursor.text, /server returned no cursor/);

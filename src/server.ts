@@ -2371,10 +2371,10 @@ export function createHydraDBServer(
 				page = await read(kind, pageLimit);
 			}
 
-			return page;
+			return { page, pageLimit };
 		};
 
-		let res = await readPage(args.kind);
+		let { page: res, pageLimit: readLimit } = await readPage(args.kind);
 
 		// OSS-121: unset reads the knowledge graph, but an id from hydradb_query
 		// or hydradb_list is often a memory. Look there before saying "none".
@@ -2389,8 +2389,9 @@ export function createHydraDBServer(
 		if (fallBack && res.relations.length === 0 && !res.is_truncated) {
 			const memory = await readPage("memory");
 
-			if (memory.relations.length > 0) {
-				res = memory;
+			if (memory.page.relations.length > 0) {
+				res = memory.page;
+				readLimit = memory.pageLimit;
 				foundIn = "memory";
 			}
 		}
@@ -2410,9 +2411,10 @@ export function createHydraDBServer(
 					: "";
 
 		// The server pages by timestamp: a truncated page normally carries the
-		// cursor that continues it. Truncated without one cannot be continued,
-		// but more relations still exist, so `has_more` says so (as the text
-		// does) and only `next_cursor` is null.
+		// cursor that continues it. As in every other tool here, `has_more`
+		// means "follow `next_args`", so it is true only with a cursor.
+		// `truncated` says more relations exist, with or without a cursor; a
+		// truncated page with no cursor is where this list stops.
 		const hasMoreRelations = res.is_truncated && res.next_cursor != null;
 
 		const relations = res.relations.map((r) => ({
@@ -2433,16 +2435,27 @@ export function createHydraDBServer(
 			shown: relations.length,
 			structural_link_count: res.structural_count,
 			structural_truncated: res.structural_truncated,
-			has_more: res.is_truncated,
+			truncated: res.is_truncated,
+			has_more: hasMoreRelations,
 			next_cursor: hasMoreRelations ? res.next_cursor : null,
 			// `kind` is the graph this page came from; `undefined` keeps an unset one unset.
 			next_args: hasMoreRelations ? { ...args, kind: readKind, limit, cursor: res.next_cursor } : undefined,
 		};
 
+		// What the caller can still change: a larger limit (only if the reads
+		// did not already reach the largest one), or an id to narrow.
+		const ways = [
+			...(readLimit < RELATIONS_MAX_LIMIT ? [`raise \`limit\` (up to ${RELATIONS_MAX_LIMIT})`] : []),
+			...(args.id == null ? ["pass an `id` to narrow"] : []),
+		];
+
 		// The way on from a truncated page: its cursor, or why there is none.
 		const continuation = hasMoreRelations
 			? `More relations exist: pass cursor=${res.next_cursor}${foundIn != null ? ' with kind: "memory"' : ""} for the next page.`
-			: `More relations exist, but the server returned no cursor to continue; raise \`limit\` or pass an \`id\` to narrow.`;
+			: `More relations exist, but the server returned no cursor, so the list stops here (\`truncated\` is true, \`has_more\` is false). ` +
+				(ways.length > 0
+					? `To read more, ${ways.join(" or ")}.`
+					: `The read already used the largest limit (${RELATIONS_MAX_LIMIT}), so the rest cannot be read with this tool.`);
 
 		if (relations.length === 0) {
 			// An empty page can still be truncated; then it is not the end.
@@ -4920,6 +4933,9 @@ export function createHydraDBServer(
 		shown: z.number(),
 		structural_link_count: z.number(),
 		structural_truncated: z.boolean(),
+		/** More relations exist than this page holds, with or without a cursor to reach them. */
+		truncated: z.boolean(),
+		/** A cursor continues this list: follow `next_args`. Never true without `next_args`. */
 		has_more: z.boolean(),
 		next_cursor: z.number().nullable(),
 		next_args: z.record(z.unknown()).optional(),

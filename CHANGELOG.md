@@ -12,9 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `hydradb_relations` with a small `limit` no longer stops early (OSS-120). When
   many relations share one timestamp, the API can return a page with no cursor.
   The tool now asks again with a larger limit (up to 200) to get a cursor.
-  `has_more` is now true whenever more relations exist, as the text says;
-  `next_cursor` is null when the rest cannot be paged. An empty page that is
-  truncated is not the end, so the memory-graph fallback does not replace it.
+  A new `truncated` field is true when more relations exist. `has_more` stays
+  true only when `next_args` continues the list, as in the other tools. When the
+  server gives no cursor, even at limit 200, `truncated` is true, `has_more` is
+  false, and the text says what can still help. An empty page that is truncated
+  is not the end, so the memory-graph fallback does not replace it.
 - `hydradb_query` with `kind: "all"` could show the graph facts of one source
   under a chunk from another source. The server can send the same relation
   group id twice in one response (knowledge and memory both number from `p_0`),

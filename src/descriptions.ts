@@ -434,7 +434,7 @@ const RELATIONS_BODY = `Read the knowledge-graph relations Hydra DB extracted fr
 
 Use it to see what the graph knows about a document or a collection as a whole. For "what do you know about X", use hydradb_query instead — it already attaches the relevant graph paths to its results. For the items connected to one item (its thread, replies, links), use hydradb_subgraph.
 
-Results are paged, newest first. When \`has_more\` is true, pass \`next_cursor\` back as \`cursor\` for the next page; if \`next_cursor\` is null, the rest cannot be paged, so pass an \`id\` to narrow. Relations with the same timestamp are always on one page, so a page can hold more than \`limit\`. An item with no extracted relations returns an empty list, not an error.
+Results are paged, newest first. Follow \`next_args\` (or pass \`next_cursor\` as \`cursor\`) while \`has_more\` is true. \`truncated\` true with \`has_more\` false means more relations exist but the server gave no cursor, so the list stops there; the text says what can still help (a larger \`limit\`, or an \`id\` to narrow). Relations with the same timestamp are always on one page, so a page can hold more than \`limit\`. An item with no extracted relations returns an empty list, not an error.
 
 Read-only; never changes anything.`;
 
