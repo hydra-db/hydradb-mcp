@@ -14,8 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `is_internal`, `mcp_session_id` and HydraDB's `request_id`, read from the
   headers HydraDB answers the server's own requests with. `distinct_id` is the
   key's user id, or its workspace id with no person profile; it is no longer a
-  hash of the key. On HTTP a session now spans one caller's calls from one
-  client, with PostHog's 30-minute idle rule.
+  hash of the key.
 - The HTTP server picks its PostHog project from `APP_ENV`: `POSTHOG_KEY_PROD`
   only in `production`, `POSTHOG_KEY_STAGING` in `staging`, `development` and
   `preview`, and nothing in `customer_hosted`. A production build that is not
@@ -25,6 +24,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `POSTHOG_PROJECT_TOKEN`.
 - Every HydraDB request sends `X-HydraDB-Client: hydradb-mcp/<version>`, and
   analytics events pass the sanitizer HydraDB shares across its products.
+
+### Fixed
+
+- `hydradb_query` with `kind: "all"` could show the graph facts of one source
+  under a chunk from another source. The server can send the same relation
+  group id twice in one response (knowledge and memory both number from `p_0`),
+  and the renderer kept only the last relation for each id. The renderer now
+  keeps every relation and matches each chunk to its own relations. Output for
+  responses with unique group ids does not change.
+- Tool-call analytics on the HTTP server (OSS-126). Calls from one client
+  connection now share one `$session_id`, which changes after 30 minutes with
+  no calls. Before, each call was its own session. The connection is a
+  one-way hash of the API key and the client's `Mcp-Session-Id`, or of its IP
+  address and `User-Agent`. Replicas pick the same id for a client without
+  shared state. Each call now has the client name and version from that
+  connection's `initialize` request. A failed call now has HydraDB's error
+  code in `hydradb_error_code` (for example `DATABASE_NOT_FOUND`), never the
+  message.
 
 ## [1.11.2] - 2026-12-09
 

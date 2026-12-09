@@ -13,11 +13,12 @@
  * this package supports Node 18.
  *
  * What goes out is only what {@link TELEMETRY_PROPERTIES} lists: the tool
- * name, the timing, a bounded failure class, the server and client versions,
- * HydraDB's request id, and the workspace, user and public key id HydraDB
- * names for the caller's key. Never an argument value, query text, content, a
- * result, an error message, a secret or a database name. Every event also
- * passes the shared analytics sanitizer.
+ * name, the timing, a bounded failure class and HydraDB error code, the
+ * server and client versions, HydraDB's request id, and the workspace, user
+ * and public key id HydraDB names for the caller's key. Never an argument
+ * value, query text, content, a result, an error message, a secret, a
+ * database name or a client address. Every event also passes the shared
+ * analytics sanitizer.
  *
  * Sending never touches the tool call: capture only queues the event; a
  * timer sends the queue in the background, each send has a short timeout, and
@@ -61,6 +62,8 @@ export interface ToolCall {
 	errorType?: string;
 	/** The HTTP status HydraDB answered a failed call with. */
 	errorStatus?: number;
+	/** HydraDB's error code (`NOT_FOUND`, `DATABASE_NOT_FOUND`), never its message. */
+	errorCode?: string;
 	clientName?: string;
 	clientVersion?: string;
 	protocolVersion?: string;
@@ -83,6 +86,7 @@ export const TELEMETRY_PROPERTIES = [
 	"$mcp_duration_ms",
 	"$mcp_error_type",
 	"$mcp_error_status",
+	"hydradb_error_code",
 	"$mcp_client_name",
 	"$mcp_client_version",
 	"$mcp_protocol_version",
@@ -137,8 +141,17 @@ const SESSION_IDLE_MS = 30 * 60_000;
 /** How long the account HydraDB named for a key stands in for calls that got no answer. */
 const ACCOUNT_TTL_MS = 10 * 60_000;
 
-/** Callers whose account and session are remembered; the least recent goes first. */
+/** Callers whose account is remembered; the least recent goes first. */
 const MAX_CALLERS = 5_000;
+
+/** How long the hosted server remembers a client connection it has not seen. */
+const CONNECTION_TTL_MS = 24 * 60 * 60_000;
+
+/** The most client connections the hosted server remembers; the least recent goes first. */
+const MAX_CONNECTIONS = 10_000;
+
+/** An error code HydraDB sends is UPPER_SNAKE_CASE; anything else is not a code. */
+const ERROR_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
 
 const ON = new Set(["1", "true", "on", "yes"]);
 
@@ -236,8 +249,9 @@ const CLIENT_NAMES = new Set([
 	"chatgpt", "claude", "claude-code", "codex", "cursor", "github-copilot", "mcp-inspector", "windsurf",
 ]);
 
-function clientFamily(call: ToolCall): string | undefined {
-	const name = call.clientName?.trim().toLowerCase() ?? call.userAgent?.toLowerCase().split(/[ /]/, 1)[0];
+/** A known client's family name, from its `initialize` name or else its `User-Agent`; anything else is dropped. */
+function clientFamily(clientName: string | undefined, userAgent: string | undefined): string | undefined {
+	const name = clientName?.trim().toLowerCase() ?? userAgent?.toLowerCase().split(/[ /]/, 1)[0];
 
 	return name && CLIENT_NAMES.has(name) ? name : undefined;
 }
@@ -250,9 +264,12 @@ function protocolVersion(value: string | undefined): string | undefined {
 	return value && /^20\d\d-\d\d-\d\d$/.test(value) ? value : undefined;
 }
 
-/** A UUIDv7, which PostHog asks for: the time in the first 48 bits, then random. */
-export function uuidv7(now = Date.now()): string {
-	const bytes = randomBytes(16);
+/**
+ * A UUIDv7, which PostHog asks for: the time in the first 48 bits, then
+ * random, or then `seed` when the same input must give the same id.
+ */
+export function uuidv7(now = Date.now(), seed?: Buffer): string {
+	const bytes = seed ? Buffer.from(seed.subarray(0, 16)) : randomBytes(16);
 
 	bytes.writeUIntBE(now, 0, 6);
 	bytes[6] = (bytes[6] & 0x0f) | 0x70;
@@ -264,7 +281,7 @@ export function uuidv7(now = Date.now()): string {
 }
 
 /**
- * Who a hosted call came from, for the account cache and the session: a
+ * Who a hosted call came from, for the account cache: a
  * one-way hash of the whole credential, never sent anywhere. Not its public
  * id, which a caller with a wrong secret could also send.
  */
@@ -280,6 +297,17 @@ function remember<V>(entries: Map<string, V>, key: string, value: V): void {
 	if (entries.size > MAX_CALLERS) entries.delete(entries.keys().next().value ?? key);
 }
 
+/**
+ * One client connection on the hosted server: its current session and the
+ * client the `initialize` request named.
+ */
+interface Connection {
+	session?: { id: string; lastEnd: number };
+	clientName?: string;
+	clientVersion?: string;
+	seen: number;
+}
+
 export class Telemetry {
 	private queue: CaptureEvent[] = [];
 
@@ -290,8 +318,11 @@ export class Telemetry {
 	/** Per caller (one entry on stdio): the account HydraDB last named for its key. */
 	private readonly accounts = new Map<string, { account: ApiAccount; expires: number }>();
 
-	/** Per caller and client: the current session, by PostHog's 30-minute idle rule. */
-	private readonly sessions = new Map<string, { id: string; lastEnd: number }>();
+	/** stdio: one process is one client. */
+	private readonly own: Pick<Connection, "session"> = {};
+
+	/** Hosted server only, keyed by the one-way connection hash `http.ts` makes. */
+	private readonly connections = new Map<string, Connection>();
 
 	private readonly timer: ReturnType<typeof setInterval>;
 
@@ -307,8 +338,10 @@ export class Telemetry {
 	/**
 	 * Queue one event. Synchronous, never throws, never waits on the network.
 	 * `credential` is the caller's API key on the hosted server; only its hash is kept.
+	 * `connection` is a one-way hash that names one client on that key; calls
+	 * that share it share a session and the client name its `initialize` sent.
 	 */
-	captureToolCall(call: ToolCall, credential?: string): void {
+	captureToolCall(call: ToolCall, credential?: string, connection?: string): void {
 		try {
 			if (this.queue.length >= MAX_QUEUE) {
 				this.dropped++;
@@ -316,11 +349,27 @@ export class Telemetry {
 				return;
 			}
 
-			this.queue.push(this.toEvent(call, credential == null ? "" : callerKey(credential)));
+			this.queue.push(this.toEvent(call, credential == null ? "" : callerKey(credential), connection));
 
 			if (this.queue.length >= FLUSH_AT) void this.flush();
 		} catch (error) {
 			logger.debug("telemetry: event not queued", { error: error instanceof Error ? error.name : "unknown" });
+		}
+	}
+
+	/**
+	 * Remember the client an `initialize` request named, for the later calls
+	 * on the same connection: stateless HTTP serves each request with a new
+	 * MCP server, so a tool call cannot read it from the handshake. Never throws.
+	 */
+	rememberClient(connection: string, client: { name?: string; version?: string }, now = Date.now()): void {
+		try {
+			const entry = this.connection(connection, now);
+
+			entry.clientName = client.name?.slice(0, 256);
+			entry.clientVersion = client.version?.slice(0, 256);
+		} catch (error) {
+			logger.debug("telemetry: client not remembered", { error: error instanceof Error ? error.name : "unknown" });
 		}
 	}
 
@@ -372,27 +421,57 @@ export class Telemetry {
 		return this.queue;
 	}
 
-	/**
-	 * Stateless HTTP has no session id of its own, so a session is one caller's
-	 * calls from one client with no 30-minute gap. Each replica keeps its own.
-	 */
-	private sessionFor(call: ToolCall, caller: string): string {
-		const scope = `${caller}:${clientFamily(call) ?? ""}`;
-		const end = call.startedAt + call.durationMs;
-		const session = this.sessions.get(scope);
+	/** The entry for `key`, made most recent; drops entries unseen for a day, then the oldest past the cap. */
+	private connection(key: string, now: number): Connection {
+		const known = this.connections.get(key);
+		const entry = known != null && now - known.seen < CONNECTION_TTL_MS ? known : { seen: now };
 
-		if (session == null || call.startedAt - session.lastEnd >= SESSION_IDLE_MS) {
-			const fresh = { id: `ses_${uuidv7(call.startedAt)}`, lastEnd: end };
+		entry.seen = Math.max(entry.seen, now);
+		// Re-insert: a Map keeps insertion order, so the first entries are the least recent.
+		this.connections.delete(key);
+		this.connections.set(key, entry);
 
-			remember(this.sessions, scope, fresh);
+		for (const [oldKey, old] of this.connections) {
+			if (this.connections.size <= MAX_CONNECTIONS && now - old.seen < CONNECTION_TTL_MS) break;
 
-			return fresh.id;
+			this.connections.delete(oldKey);
 		}
 
-		session.lastEnd = Math.max(session.lastEnd, end);
-		remember(this.sessions, scope, session);
+		return entry;
+	}
 
-		return session.id;
+	private sessionFor(call: ToolCall, connection: Connection | undefined, key: string | undefined): string {
+		const end = call.startedAt + call.durationMs;
+
+		// A hosted call with no connection to tie it to is its own session.
+		if (this.config.transport === "http" && (connection == null || key == null)) return `ses_${uuidv7(call.startedAt)}`;
+
+		const holder = connection ?? this.own;
+		const current = holder.session;
+
+		if (current && call.startedAt - current.lastEnd < SESSION_IDLE_MS) {
+			current.lastEnd = Math.max(current.lastEnd, end);
+
+			return current.id;
+		}
+
+		let id: string;
+
+		if (key == null) {
+			id = `ses_${uuidv7(call.startedAt)}`;
+		} else {
+			// The hosted server runs several replicas with no shared state. A new
+			// session takes its id from the connection and the 30-minute window it
+			// starts in, so each replica that meets the same client in that window
+			// picks the same id; after that each one keeps it while calls continue.
+			const window = call.startedAt - (call.startedAt % SESSION_IDLE_MS);
+
+			id = `ses_${uuidv7(window, createHash("sha256").update(`${key}:${window}`).digest())}`;
+		}
+
+		holder.session = { id, lastEnd: end };
+
+		return id;
 	}
 
 	/** The account this call's answers named, else the one last named for its key within the TTL. */
@@ -410,10 +489,15 @@ export class Telemetry {
 		return known != null && known.expires > now ? known.account : undefined;
 	}
 
-	private toEvent(call: ToolCall, caller: string): CaptureEvent {
-		const sessionId = this.sessionFor(call, caller);
+	private toEvent(call: ToolCall, caller: string, key: string | undefined): CaptureEvent {
+		const connection = key != null ? this.connection(key, call.startedAt + call.durationMs) : undefined;
+		const sessionId = this.sessionFor(call, connection, key);
 		const account = this.accountFor(call, caller);
 		const failed = call.errorType != null;
+		// The handshake names the client on stdio; on HTTP only the remembered `initialize` does.
+		const clientName = call.clientName ?? connection?.clientName;
+		const clientVer = call.clientName != null ? call.clientVersion : connection?.clientVersion;
+		const errorCode = failed && call.errorCode != null && ERROR_CODE.test(call.errorCode) ? call.errorCode : undefined;
 
 		const properties: EventProperties = {
 			$mcp_source: "posthog_mcp_analytics",
@@ -436,8 +520,9 @@ export class Telemetry {
 		const optional: [PropertyName, EventProperties[PropertyName]][] = [
 			["$mcp_error_type", failed ? call.errorType : undefined],
 			["$mcp_error_status", failed ? call.errorStatus : undefined],
-			["$mcp_client_name", clientFamily(call)],
-			["$mcp_client_version", clientVersion(call.clientVersion)],
+			["hydradb_error_code", errorCode],
+			["$mcp_client_name", clientFamily(clientName, call.userAgent)],
+			["$mcp_client_version", clientVersion(clientVer)],
 			["$mcp_protocol_version", protocolVersion(call.protocolVersion)],
 			["request_id", call.requestId],
 			["workspace_id", account?.workspaceId],

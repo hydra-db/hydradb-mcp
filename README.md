@@ -1030,12 +1030,13 @@ For stdio, set the variables in the `env` block of your client's server config:
 | `$mcp_is_error` | `true` when the call failed |
 | `$mcp_error_type` | Failed calls only. One class: `api_4xx`, `api_5xx`, `permission`, `rate_limited`, `timeout`, `cancelled`, `unreachable`, `validation`, `tool_error`, `shutting_down`, or the error's class name (for example `Error`) |
 | `$mcp_error_status` | Failed calls only, when HydraDB answered: the HTTP status |
-| `$mcp_client_name`, `$mcp_client_version` | Recognized client family and numeric version when available. |
-| `$mcp_protocol_version` | HTTP only. The protocol date when the header has the expected format. |
+| `hydradb_error_code` | Failed calls only, when HydraDB sent one: its error code, for example `NOT_FOUND` or `DATABASE_NOT_FOUND`. Never the error message |
+| `$mcp_client_name`, `$mcp_client_version` | A recognized client family and numeric version. The name comes from the MCP `initialize` request, or on HTTP from the `User-Agent` when no `initialize` is known; the version only from `initialize`. On HTTP, the server keeps them for the later calls of the same client connection (see `$session_id`) |
+| `$mcp_protocol_version` | HTTP only. The protocol date when the header has the expected format |
 | `$mcp_server_name`, `$mcp_server_version`, `$lib`, `$lib_version` | `hydradb-mcp` and its version |
 | `hydradb_transport` | `stdio` or `http` |
 | `app_env` | The environment above |
-| `$session_id`, `mcp_session_id` | A random id that changes after 30 minutes with no calls. On HTTP it covers one caller's calls from one client, per server replica |
+| `$session_id`, `mcp_session_id` | An id that changes after 30 minutes with no calls. On stdio it is random. On HTTP it is one per client connection: a one-way hash of the API key and the client's `Mcp-Session-Id`, or of its IP address and `User-Agent` when it sends none, and the 30-minute window the session starts in. The IP address, the raw `Mcp-Session-Id` and the `User-Agent` are never sent |
 | `request_id` | The id HydraDB gave the call's last API request, which its logs share |
 | `workspace_id`, `$groups.workspace` | The workspace that owns the caller's API key |
 | `user_id` | The user the API key belongs to, when it has one |
