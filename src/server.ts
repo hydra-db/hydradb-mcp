@@ -4434,7 +4434,7 @@ export function createHydraDBServer(
 			.union([
 				z.array(z.string().min(1)).min(1),
 				z
-					.record(z.string().min(1), z.number().finite().nonnegative())
+					.record(z.string().min(1), z.number().finite().positive())
 					.refine((o) => Object.keys(o).length > 0, {
 						message: "collections must name at least one collection",
 					}),

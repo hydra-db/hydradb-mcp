@@ -4987,7 +4987,7 @@ test("query refuses an empty or negative-weight collections selector before the 
 	const { hydra, calls } = mockHydra();
 	const client = await connect(hydra);
 
-	for (const collections of [{}, [], { policies: -1 }]) {
+	for (const collections of [{}, [], { policies: -1 }, { policies: 0 }]) {
 		const result = await client.callTool({
 			name: "hydradb_query",
 			arguments: { query: "q", collections },

@@ -129,5 +129,6 @@ test("unique group ids: the rendered output is unchanged", async (t) => {
 	const text = await queryText(t, data);
 	const context = text.slice(text.indexOf("=== CONTEXT ==="), text.indexOf("\n---\nEach [id: …]"));
 
-	assert.equal(context, readFileSync(new URL("./fixtures/oss-206-unique-group-ids.expected.txt", import.meta.url), "utf8"));
+	const expected = readFileSync(new URL("./fixtures/oss-206-unique-group-ids.expected.txt", import.meta.url), "utf8");
+	assert.equal(context.replace(/\r\n/g, "\n"), expected.replace(/\r\n/g, "\n"));
 });
