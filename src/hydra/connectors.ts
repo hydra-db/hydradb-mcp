@@ -17,10 +17,15 @@ const providerCatalogEntrySchema = z.object({
 	isAlpha: z.boolean().optional(),
 	isBeta: z.boolean().optional(),
 	moveitSupport: z.boolean().optional(),
+	openForUse: z.boolean().optional(),
+	open_for_use: z.boolean().optional(),
 	rank: z.number().nullable().optional(),
 	supported: z.boolean().optional(),
 	webhookSupport: z.boolean().optional(),
-});
+}).transform(({ open_for_use, ...provider }) => ({
+	...provider,
+	...(provider.openForUse === undefined && open_for_use !== undefined ? { openForUse: open_for_use } : {}),
+}));
 
 const providerCatalogSchema = z.object({ providers: z.array(providerCatalogEntrySchema) });
 

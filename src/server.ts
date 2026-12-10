@@ -3435,6 +3435,13 @@ export function createHydraDBServer(
 		}
 
 		const collections = listed;
+		const graphFields = z.object({
+			graphCollections: z.array(z.string()).optional(),
+			graph_collections: z.array(z.string()).optional(),
+		}).parse(res);
+		const graphCollections = (graphFields.graphCollections ?? graphFields.graph_collections)
+			?.filter((id) => collections.includes(id));
+		const graphNames = new Set(graphCollections ?? []);
 
 		// Database-wide corpus sizes. Informative, not essential — the listing
 		// stands alone if stats is slow or unavailable (it has been observed to
@@ -3495,34 +3502,43 @@ export function createHydraDBServer(
 
 		const guidance =
 			def != null
-				? `Default for this connection: "${def}" — calls use it unless \`collection\` is passed.`
-				: "This connection has no default collection. Decide the scope per request: a search that " +
+				? graphNames.has(def)
+					? `Default for this connection: "${def}" is a BYOG graph collection. Pass a managed collection explicitly for search or ingestion.`
+					: `Default for this connection: "${def}" — calls use it unless \`collection\` is passed.`
+				: graphNames.size > 0
+					? "This connection has no default collection. Searches cover managed collections only; graph collections are excluded. Always name a managed collection on context writes."
+					: "This connection has no default collection. Decide the scope per request: a search that " +
 					"names none covers every collection listed here (up to 10); pass `collection` to aim at the " +
 					"one whose purpose matches the question, and always name one on writes.";
+		const graphGuidance = graphNames.size > 0
+			? ` Use ${TOOL_NAMES.GRAPH_QUERY} for BYOG graph collections; ${TOOL_NAMES.QUERY} does not search them.`
+			: "";
 
 		if (collections.length === 0) {
 			return structuredResult(
 				`No collections in ${database}. A collection is created by its first ` +
 					`ingest, so pass any name as \`collection\` to start one — or leave it ` +
 					`unset and the workspace's default is used.`,
-				{ database, default: def, collections: [], count: 0 },
+				{ database, default: def, collections: [], count: 0,
+					...(graphCollections !== undefined ? { graph_collections: graphCollections } : {}) },
 			);
 		}
 
 		const lines = collections.map(
-			(id) => `- ${id}${id === def ? "  (default for this connection)" : ""}`,
+			(id) => `- ${id}${graphNames.has(id) ? "  (BYOG graph)" : ""}${id === def ? "  (default for this connection)" : ""}`,
 		);
 
 		return structuredResult(
 			`${collections.length} collection${collections.length === 1 ? "" : "s"} in ${database}:\n` +
 				lines.join("\n") +
 				size +
-				`\n${guidance}`,
+				`\n${guidance}${graphGuidance}`,
 			{
 				database,
 				default: def,
 				collections,
 				count: collections.length,
+				...(graphCollections !== undefined ? { graph_collections: graphCollections } : {}),
 				...(knowledgeRows != null ? { knowledge_rows: knowledgeRows } : {}),
 				...(memoryRows != null ? { memory_rows: memoryRows } : {}),
 			},
@@ -5885,6 +5901,7 @@ export function createHydraDBServer(
 			// "no specific collection" — the marker hosts branch on.
 			default: z.string().nullable(),
 			collections: z.array(z.string()),
+			graph_collections: z.array(z.string()).optional(),
 			count: z.number(),
 			knowledge_rows: z.number().optional(),
 			memory_rows: z.number().optional(),

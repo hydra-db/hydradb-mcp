@@ -131,6 +131,7 @@ function projectProviderCatalog(catalog: ConnectorProviderCatalog): Record<strin
 			is_alpha: provider.isAlpha,
 			is_beta: provider.isBeta,
 			moveit_support: provider.moveitSupport,
+			open_for_use: provider.openForUse,
 			rank: provider.rank,
 			supported: provider.supported,
 			webhook_support: provider.webhookSupport,
@@ -380,11 +381,14 @@ export class ConnectorTools {
 
 	async providerList(opts?: RequestOptions): Promise<ConnectorToolResponse> {
 		const catalog = await this.hydra.connectors.listProviders(opts);
+		const requestOnly = catalog.providers.some((provider) => provider.openForUse === false);
 
 		return {
 			text: catalog.providers.length === 0
 				? "No connector providers are available."
-				: `Available connector providers: ${catalog.providers.map((entry) => entry.provider).join(", ")}.`,
+				: requestOnly
+					? `Connector providers: ${catalog.providers.map((entry) => entry.provider + (entry.openForUse === false ? " (request-only)" : "")).join(", ")}. Request access to request-only providers in the HydraDB dashboard.`
+					: `Available connector providers: ${catalog.providers.map((entry) => entry.provider).join(", ")}.`,
 			data: { providers: projectProviderCatalog(catalog) },
 		};
 	}
