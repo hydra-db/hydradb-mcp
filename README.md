@@ -493,7 +493,9 @@ it — for one item, or for the whole collection when `id` is omitted
 
 `structuredContent` carries each relation as `{from, from_type, predicate, to,
 to_type, evidence, chunk_id}`, plus `has_more`, `next_cursor` and ready-made
-`next_args` for the next page.
+`next_args` for the next page. `has_more` is true only when `next_args` is
+present. `truncated` is true when more relations exist; with `has_more` false,
+the server gave no cursor, so the list stops there and the text says why.
 
 ### **hydradb_subgraph**
 
