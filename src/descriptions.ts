@@ -933,7 +933,7 @@ Confirm with the user before deleting a collection they did not name. Take the c
 	[TOOL_NAMES.CONNECTOR_CONNECT]: {
 		title: "Connect Provider",
 		description:
-			"Return the HydraDB dashboard link that securely connects one provider. This tool never accepts provider credentials and does not create the connector itself.",
+			"Return the HydraDB dashboard link that securely connects one provider. The provider must be one hydradb_connector_provider_list returns. This tool never accepts provider credentials and does not create the connector itself.",
 		params: {
 			provider: "Provider identifier from hydradb_connector_provider_list. The dashboard collects credentials outside model context.",
 		},

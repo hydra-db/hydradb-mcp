@@ -6043,7 +6043,7 @@ export function createHydraDBServer(
 			TOOL_NAMES.CONNECTOR_CONNECT,
 			idempotentWrite,
 			{ provider: z.string().trim().min(1).max(100).describe(TOOL_DESCRIPTIONS[TOOL_NAMES.CONNECTOR_CONNECT].params.provider) },
-			(input) => connectorTools.connect(input.provider),
+			(input, signal) => connectorTools.connect(input.provider, { signal }),
 		);
 
 		connectorTool(TOOL_NAMES.CONNECTOR_RECONNECT, idempotentWrite, byConnector, (input, signal) => connectorTools.reconnect(input.connector_id, { signal }));

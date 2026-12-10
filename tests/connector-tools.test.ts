@@ -57,7 +57,7 @@ function mockHydra(allowedDatabases?: string[], allowedCollections?: string[]) {
 
 			return args.id
 				? { provider: args.id, connectorType: "classic", filterableFields: [], indexedObjectTypes: [], searchableFields: [] }
-				: { providers: [{ provider: "slack", category: "Communication", supported: true }] };
+				: { providers: [{ provider: "slack", category: "Communication", supported: true }, { provider: "gitlab cloud", category: "Engineering", supported: true }] };
 		},
 		connectors: {
 			list: reply("list", { connectors, health: { allowed: "healthy", blocked: "failed", "org-wide": "checking" } }),
@@ -318,6 +318,7 @@ test("connect and reconnect return dashboard completion links without credential
 	assert.match(text(create), /no connector was created/i);
 	assert.match(text(create), /http:\/\/127\.0\.0\.1:3000\/connectors\?connect=gitlab\+cloud/);
 	assert.doesNotMatch(text(create), /credential.*:/i);
+	assert.deepEqual(fixture.calls.filter((call) => call.method === "listProviders"), [{ method: "listProviders", args: {} }], "connect reads the provider catalog once");
 
 	const reconnect = await client.callTool({
 		name: "hydradb_connector_reconnect",
@@ -333,6 +334,25 @@ test("connect and reconnect return dashboard completion links without credential
 	assert.match(text(reconnect), /select Reconnect/i);
 	assert.match(text(reconnect), /http:\/\/127\.0\.0\.1:3000\/connectors\?open=allowed/);
 	assert.equal(fixture.calls.some((call) => call.method === "update"), false);
+
+	await client.close();
+});
+
+test("connect matches the catalog without case and rejects a provider it does not list", async () => {
+	process.env.HYDRADB_OAUTH_ISSUER = "http://127.0.0.1:3000/";
+	const client = await connect(mockHydra().hydra);
+
+	const cased = await client.callTool({ name: "hydradb_connector_connect", arguments: { provider: "Slack" } });
+
+	assert.equal(cased.isError, undefined);
+	assert.equal(structured(cased).provider, "slack");
+	assert.equal(structured(cased).dashboard_url, "http://127.0.0.1:3000/connectors?connect=slack");
+
+	const unknown = await client.callTool({ name: "hydradb_connector_connect", arguments: { provider: "not-a-provider" } });
+
+	assert.equal(unknown.isError, true);
+	assert.match(text(unknown), /Unknown connector provider "not-a-provider"\. Available providers: slack, gitlab cloud\./);
+	assert.doesNotMatch(text(unknown), /dashboard|connect=/i);
 
 	await client.close();
 });

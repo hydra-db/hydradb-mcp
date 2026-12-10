@@ -29,6 +29,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `hydradb_connector_connect` analytics now name the caller. The tool used to
+  build its dashboard link without calling HydraDB, so its `$mcp_tool_call`
+  had no `workspace_id`, `user_id` or `api_key_id`. It now reads the provider
+  catalog (`GET /connectors/providers`) first, which also rejects a provider the
+  catalog does not list with an error naming the available ones.
+
 - `hydradb_relations` with a small `limit` no longer stops early (OSS-120). When
   many relations share one timestamp, the API can return a page with no cursor.
   The tool now asks again with a larger limit (up to 200) to get a cursor.
