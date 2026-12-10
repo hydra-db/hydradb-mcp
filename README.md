@@ -575,7 +575,7 @@ and macOS, see [Troubleshooting](#troubleshooting) if the client cannot find
 | `HYDRADB_MCP_CONNECTOR_TOOLS` | Connector tools: `auto` lists the 13 management tools only when the org has a connector; `1` always lists all 17; `0` withholds them | `auto` |
 | `HYDRADB_OAUTH_ISSUER` | Dashboard origin for connector completion links. In the HTTP server it is also one of the three [OAuth](#sign-in-with-hydradb-oauth) settings: OAuth turns on when all three are set, and the server warns at startup (OAuth stays off) when the other two are missing | `https://dashboard.hydradb.com` for connector links |
 | `HYDRADB_MCP_DATABASE_TOOLS` | Register the database management tools (`0` withholds them) | *on* |
-| `HYDRADB_TELEMETRY` | `1` turns on [tool-call analytics](#telemetry) on stdio (it also needs `POSTHOG_PROJECT_TOKEN`); `0` turns them off everywhere | *off* on stdio |
+| `HYDRADB_TELEMETRY` | `1` turns on [tool-call analytics](#telemetry) on stdio (it also needs `POSTHOG_KEY`); `0` turns them off everywhere | *off* on stdio |
 
 #### Timeouts, retries and cancellation
 
@@ -964,7 +964,8 @@ also apply — as the single-tenant default and as operator settings.
 | `ALLOWED_HOSTS` | Extra `Host` headers to accept (comma-separated hosts, not URLs; add the port when clients send one). `localhost`, `127.0.0.1` and `[::1]` are always allowed, with no port or with `PORT` | *(loopback only)* |
 | `ALLOWED_ORIGINS` | CORS origins for browser clients (comma-separated; `*` allows any) | *(none)* |
 | `TRUST_PROXY` | Express `trust proxy` when behind a reverse proxy: a hop count, `true`, or a subnet preset (`loopback`) | *off* |
-| `POSTHOG_PROJECT_TOKEN` | PostHog project token. When set, the HTTP server sends [tool-call analytics](#telemetry) | *(none: off)* |
+| `POSTHOG_KEY` | PostHog project key (`phc_...`) that turns on [tool-call analytics](#telemetry) | *(none: nothing is sent)* |
+| `APP_ENV` | `production`, `staging`, `development`, `preview` or `customer_hosted`: the `app_env` on each [analytics](#telemetry) event. It does not choose the project | *(from the deployment, see [Telemetry](#telemetry))* |
 | `POSTHOG_HOST` | PostHog host, for example `https://eu.i.posthog.com` for EU Cloud | `https://us.i.posthog.com` |
 
 ### Security
@@ -988,14 +989,22 @@ public deployment — see [SECURITY.md](https://github.com/hydra-db/hydradb-mcp/
 The server can send one analytics event per tool call to
 [PostHog MCP Analytics](https://posthog.com/docs/mcp-analytics). The event is
 `$mcp_tool_call`, in the shape PostHog documents for servers that do not use
-its SDK. It goes to the PostHog project whose token you set.
+its SDK.
 
 **When it is on**
 
 | Server | On when | Off when |
 | --- | --- | --- |
-| stdio (`npx -y @hydradb/mcp`, on your machine) | `HYDRADB_TELEMETRY=1` **and** `POSTHOG_PROJECT_TOKEN` are both set | Always by default. A token alone does not turn it on |
-| HTTP (`hydradb-mcp http`, the hosted server) | `POSTHOG_PROJECT_TOKEN` is set | The token is not set |
+| stdio (`npx -y @hydradb/mcp`, on your machine) | `HYDRADB_TELEMETRY=1` **and** `POSTHOG_KEY` are both set | Always by default. A `POSTHOG_KEY` alone, for example one set for another app, does not turn it on |
+| HTTP (`hydradb-mcp http`, the hosted server) | `POSTHOG_KEY` is set | `POSTHOG_KEY` is not set |
+
+The events go to the PostHog project whose key `POSTHOG_KEY` holds, and a key
+that does not start with `phc_` sends nothing. Each deployment sets its own key
+or none; HydraDB sets it only on its production server. Every event carries
+`app_env`, which only labels the event: `APP_ENV` when set, else `production`
+for a production build serving `https://mcp.hydradb.com`, `customer_hosted` for
+any other production build, and `development` for a development build. On
+stdio it is always `customer_hosted`.
 
 `HYDRADB_TELEMETRY=0` or `DO_NOT_TRACK=1` turns it off on both servers.
 `POSTHOG_HOST` sets the host (default `https://us.i.posthog.com`; use
@@ -1008,7 +1017,7 @@ For stdio, set the variables in the `env` block of your client's server config:
   "HYDRADB_API_KEY": "your-api-key",
   "HYDRADB_DATABASE": "your-database",
   "HYDRADB_TELEMETRY": "1",
-  "POSTHOG_PROJECT_TOKEN": "phc_your_project_token"
+  "POSTHOG_KEY": "phc_your_project_key"
 }
 ```
 
@@ -1022,20 +1031,34 @@ For stdio, set the variables in the `env` block of your client's server config:
 | `$mcp_error_type` | Failed calls only. One class: `api_4xx`, `api_5xx`, `permission`, `rate_limited`, `timeout`, `cancelled`, `unreachable`, `validation`, `tool_error`, `shutting_down`, or the error's class name (for example `Error`) |
 | `$mcp_error_status` | Failed calls only, when HydraDB answered: the HTTP status |
 | `hydradb_error_code` | Failed calls only, when HydraDB sent one: its error code, for example `NOT_FOUND` or `DATABASE_NOT_FOUND`. Never the error message |
-| `$mcp_client_name`, `$mcp_client_version` | The client's name and version from the MCP `initialize` request. On HTTP, the server keeps them for the later calls of the same client connection (see `$session_id`) |
-| `$mcp_client_user_agent`, `$mcp_vendor_client`, `$mcp_protocol_version` | HTTP only: the `User-Agent`, `X-Anthropic-Client` and `MCP-Protocol-Version` headers, cut to 256 characters |
+| `$mcp_client_name`, `$mcp_client_version` | A recognized client family and numeric version. The name comes from the MCP `initialize` request, or on HTTP from the `User-Agent` when no `initialize` is known; the version only from `initialize`. On HTTP, the server keeps them for the later calls of the same client connection (see `$session_id`) |
+| `$mcp_protocol_version` | HTTP only. The protocol date when the header has the expected format |
 | `$mcp_server_name`, `$mcp_server_version`, `$lib`, `$lib_version` | `hydradb-mcp` and its version |
 | `hydradb_transport` | `stdio` or `http` |
-| `$session_id` | An id that changes after 30 minutes with no calls. On stdio it is random. On HTTP it is one per client connection: a one-way hash of the API key and the client's `Mcp-Session-Id`, or of its IP address and `User-Agent` when it sends none, and the 30-minute window the session starts in. The IP address and the raw `Mcp-Session-Id` are never sent; the `User-Agent` is sent on its own as `$mcp_client_user_agent` |
+| `app_env` | The environment above |
+| `$session_id`, `mcp_session_id` | An id that changes after 30 minutes with no calls. On stdio it is random. On HTTP it is one per client connection: a one-way hash of the API key and the client's `Mcp-Session-Id`, or of its IP address and `User-Agent` when it sends none, and the 30-minute window the session starts in. The IP address, the raw `Mcp-Session-Id` and the `User-Agent` are never sent |
+| `request_id` | The id HydraDB gave the call's last API request, which its logs share |
+| `workspace_id`, `$groups.workspace` | The workspace that owns the caller's API key |
+| `user_id` | The user the API key belongs to, when it has one |
+| `api_key_id` | The key's public id (the part before the `.`), never the secret |
+| `is_internal` | `true` when the key's user or the workspace owner has a HydraDB-internal email domain |
 | `$mcp_source`, `$geoip_disable` | `posthog_mcp_analytics` (PostHog needs it), and `true` (no location lookup from the sender's IP address) |
 
-The event's `distinct_id` is the session id on stdio. On the HTTP server it is
-`key_` and a one-way SHA-256 hash of the whole API key, so PostHog can count
-callers but never sees the key or its id. Events create no person profiles.
+The workspace, user, key id and `is_internal` come from HydraDB itself: it
+names the account behind the key in headers on its answers to the MCP server's
+requests. The server keeps the last account per key for 10 minutes, so a call
+refused before it reaches HydraDB is still attributed. When HydraDB has not
+named one, these properties are absent.
+
+The event's `distinct_id` is the key's user id, which makes the event part of
+that person. A key with no user uses the workspace id, and an unattributed call
+uses the session id; neither creates a person profile.
 
 **What is never sent:** tool argument values, query text, ingested content,
-tool results, error messages, API keys, OAuth tokens, database or collection
-names, file paths, and anything from your environment. The server does not add
+tool results, error messages, API key secrets, OAuth tokens, database or collection
+names, file paths, and anything from your environment. Every event also passes
+the analytics sanitizer HydraDB shares across its products, which drops
+credential-named properties and strips URLs. The server does not add
 arguments to the tools (no `context` or "intent" field) and does not change
 tool results. PostHog's "intent" and "missing capabilities" views stay empty,
 because they need text from the agent.

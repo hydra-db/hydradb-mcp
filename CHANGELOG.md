@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Hosted tool-call analytics name the caller. Each `$mcp_tool_call` carries
+  `workspace_id`, `user_id`, the public `api_key_id`, `$groups.workspace`,
+  `is_internal`, `mcp_session_id` and HydraDB's `request_id`, read from the
+  headers HydraDB answers the server's own requests with. `distinct_id` is the
+  key's user id, or its workspace id with no person profile; it is no longer a
+  hash of the key.
+- **Breaking for analytics:** the PostHog project key is now `POSTHOG_KEY`,
+  the name HydraDB's dashboard and API use. `POSTHOG_PROJECT_TOKEN` is no
+  longer read: if you set it, rename it to `POSTHOG_KEY`. On stdio keep
+  `HYDRADB_TELEMETRY=1` as well; both are still required, so a `POSTHOG_KEY`
+  set for another app sends nothing. The HTTP server sends when `POSTHOG_KEY`
+  is set. A key that does not start with `phc_` sends nothing.
+- Every event carries `app_env` (`production`, `staging`, `development`,
+  `preview` or `customer_hosted`), from `APP_ENV` or else the deployment. It
+  only labels the event and never picks the project.
+- Every HydraDB request sends `X-HydraDB-Client: hydradb-mcp/<version>`, and
+  analytics events pass the sanitizer HydraDB shares across its products.
+
 ### Fixed
 
 - `hydradb_relations` with a small `limit` no longer stops early (OSS-120). When
