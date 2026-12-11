@@ -262,7 +262,8 @@ const REQUEST_ID = "5b2f1c3e-8d4a-4f6b-9a1e-2c7d8e9f0a1b";
 type ApiBody =
 	| { success: true; data: { chunks: [] } }
 	| { error: { code: string; message: string }; meta?: { request_id: string } }
-	| { detail: string };
+	| { detail: string }
+	| { providers: { provider: string; category: string; supported: boolean }[] };
 
 /** A JSON-RPC request as a client sends it. */
 type RpcRequest = { jsonrpc: "2.0"; id: number; method: string; params: Record<string, string | Record<string, string | string[]>> };
@@ -440,6 +441,34 @@ test("a hosted tool call is attributed to the key's account and the PostHog requ
 
 		assert.ok(!serialized.includes(hash.slice(0, 16)), "the caller hash stays in the process");
 	}
+});
+
+test("a hosted hydradb_connector_connect call is attributed to the key's account", async (t) => {
+	const sent: Sent[] = [];
+	const telemetry = new Telemetry(config("http"), recordingFetch(sent));
+	const catalog = { providers: [{ provider: "slack", category: "Communication", supported: true }] };
+	const { post, apiRequests } = await hostedWith(t, telemetry, () => ({ status: 200, body: catalog }));
+
+	const connectCall: RpcRequest = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "hydradb_connector_connect", arguments: { provider: "slack" } } };
+
+	// The key's first call: no earlier answer has named its account, so connect's own request must.
+	assert.equal(await post(connectCall, claudeCode(CANARY_KEY)), 200);
+	await telemetry.shutdown();
+
+	assert.equal(apiRequests.length, 1, "connect reads the provider catalog once");
+
+	const [event] = sent.flatMap((request) => request.body.batch);
+
+	assertAllowed(event, true);
+	assert.equal(event.properties.$mcp_tool_name, "hydradb_connector_connect");
+	assert.equal(event.properties.$mcp_is_error, false);
+	assert.equal(event.distinct_id, "user-7a1");
+	assert.equal(event.properties.workspace_id, "ws_canary1");
+	assert.equal(event.properties.user_id, "user-7a1");
+	assert.equal(event.properties.api_key_id, apiKeyId(CANARY_KEY));
+	assert.equal(event.properties.request_id, REQUEST_ID);
+	assert.deepEqual(event.properties.$groups, { workspace: "ws_canary1" });
+	assertNoLeak(JSON.stringify(sent), true);
 });
 
 test("event properties pass the shared sanitizer", () => {

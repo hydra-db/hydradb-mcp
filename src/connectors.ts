@@ -516,7 +516,23 @@ export class ConnectorTools {
 		};
 	}
 
-	async connect(provider: string): Promise<ConnectorToolResponse> {
+	/**
+	 * The link is built locally, but the provider catalog is still read: it rejects a provider
+	 * the dashboard cannot connect, and its answer names the caller's account for analytics.
+	 */
+	async connect(input: string, opts?: RequestOptions): Promise<ConnectorToolResponse> {
+		const { providers } = await this.hydra.connectors.listProviders(opts);
+		const wanted = input.toLowerCase();
+		const known = providers.find((entry) => entry.provider.toLowerCase() === wanted);
+
+		// An empty catalog means the server has no catalog to check against, not that nothing is connectable.
+		if (known === undefined && providers.length > 0) {
+			throw new Error(
+				`Unknown connector provider "${input}". Available providers: ${providers.map((entry) => entry.provider).join(", ")}.`,
+			);
+		}
+
+		const provider = known?.provider ?? input;
 		const dashboardUrl = this.dashboardLink("connect", provider);
 
 		return {
