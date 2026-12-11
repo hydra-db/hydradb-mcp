@@ -64,6 +64,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `{ "policies": 2, "handbook": 1 }`, as well as a list of names. Before, the
   tool schema refused the object form. An empty list or object, and a negative
   or non-finite weight, are refused. Each named collection is still checked.
+- On the HTTP server, a request with no API key can no longer choose the
+  database or the graph database. It runs with the operator's key, so it now
+  uses only `HYDRADB_DATABASE` and the operator's graph database settings, and
+  ignores `X-HydraDB-Database` and `X-HydraDB-Graph-Database`.
 - On the HTTP server, the collection now follows the same rule as the
   database. A request with no API key uses only the operator's
   `HYDRADB_COLLECTION` and ignores `X-HydraDB-Collection`. A request with its
