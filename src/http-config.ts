@@ -316,14 +316,19 @@ export function resolveRequestCredentials(
 			: (headerDatabase ?? readEnv(env, "HYDRADB_DATABASE", "HYDRA_DB_TENANT_ID", noopWarn))) ?? "";
 
 	// Collection is a partition WITHIN the resolved database, not a
-	// cross-tenant boundary. An OAuth grant's collection wins, then an
-	// explicit header, then the operator's env. There is deliberately NO final
-	// literal fallback: leaving it undefined makes the request omit collection
-	// so the API answers from the caller's own workspace, which is what a user
-	// added to a workspace expects to see.
-	const collection =
-		(identity ? identity.collection : headerValue(headers, HEADER_COLLECTION)) ??
-		readEnv(env, "HYDRADB_COLLECTION", "HYDRA_DB_SUB_TENANT_ID", noopWarn);
+	// cross-tenant boundary, and it follows the same coupled rule as the
+	// database: an OAuth grant's collection wins, a caller-authenticated request
+	// takes it ONLY from the header, and an unauthenticated request takes it
+	// ONLY from the operator's env. There is deliberately NO final literal
+	// fallback: leaving it undefined makes the request omit collection so the
+	// API answers from the caller's own workspace, which is what a user added to
+	// a workspace expects to see.
+	const envCollection = readEnv(env, "HYDRADB_COLLECTION", "HYDRA_DB_SUB_TENANT_ID", noopWarn);
+	const collection = identity
+		? (identity.collection ?? envCollection)
+		: callerAuthenticated
+			? headerValue(headers, HEADER_COLLECTION)
+			: envCollection;
 
 	// Operator-owned transport knobs. Same env vars, same parsing as resolveConfig.
 	const baseUrl = readEnv(env, "HYDRADB_BASE_URL", "HYDRA_DB_BASE_URL", noopWarn);

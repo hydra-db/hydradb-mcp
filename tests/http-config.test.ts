@@ -263,6 +263,41 @@ test("an unauthenticated (self-host) request does honour the graph env database"
 	assert.equal(result.credentials.graph.database, "env-graph");
 });
 
+test("an unauthenticated request ignores client-supplied X-HydraDB-Collection and enforces env collection", () => {
+	const result = resolveRequestCredentials(
+		{ "x-hydradb-collection": "spoofed-col" },
+		{
+			HYDRADB_API_KEY: "operator-key",
+			HYDRADB_DATABASE: "operator-db",
+			HYDRADB_COLLECTION: "operator-col",
+		},
+	);
+	assert.ok(result.ok);
+	assert.equal(result.credentials.collection, "operator-col");
+});
+
+test("a caller-authenticated request takes its collection only from the header, never env", () => {
+	const withHeader = resolveRequestCredentials(
+		{
+			authorization: "Bearer caller-key",
+			"x-hydradb-database": "caller-db",
+			"x-hydradb-collection": "caller-col",
+		},
+		{ HYDRADB_COLLECTION: "operator-col" },
+	);
+	assert.ok(withHeader.ok);
+	assert.equal(withHeader.credentials.collection, "caller-col");
+
+	// No collection header: the caller's connection omits collection rather than
+	// inheriting the operator's, so the API answers from their own workspace.
+	const withoutHeader = resolveRequestCredentials(
+		{ authorization: "Bearer caller-key", "x-hydradb-database": "caller-db" },
+		{ HYDRADB_COLLECTION: "operator-col" },
+	);
+	assert.ok(withoutHeader.ok);
+	assert.equal(withoutHeader.credentials.collection, undefined);
+});
+
 // --- trust proxy ---
 
 test("parseTrustProxy maps env spellings to Express's setting", () => {
