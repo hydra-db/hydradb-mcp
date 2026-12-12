@@ -81,7 +81,9 @@ jobs:
             exit 1
           fi
 
-          npm_mcp_name=$(npm view "${pkg}@${version}" mcpName 2>/dev/null || true)
+          # A missing field prints nothing and exits 0. A failed request exits
+          # non-zero and stops the job, so it is never mistaken for a skip.
+          npm_mcp_name=$(npm view "${pkg}@${version}" mcpName)
           if [ "${npm_mcp_name}" != "${name}" ]; then
             echo "::notice::${pkg}@${version} on npm has no mcpName ${name}. It predates the registry listing; the next release gets listed."
             echo "publish=false" >> "$GITHUB_OUTPUT"
