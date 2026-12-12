@@ -1,0 +1,152 @@
+name: Publish to MCP Registry
+
+# Lists this server in the official MCP Registry
+# (https://registry.modelcontextprotocol.io) after each npm release.
+#
+# This repo has no release tags: "Publish to npm" ships a new version when a
+# version bump lands on main. So this workflow runs after that workflow
+# succeeds on a push to main. It never runs on a pull request.
+#
+# The registry accepts the listing only when the npm release named in
+# server.json has the same `mcpName` in its package.json. A release without
+# that field (1.11.2 and older) is skipped with a notice, not failed. A
+# version that is already listed is skipped too, so a push to main without a
+# version bump does nothing.
+#
+# Auth is GitHub OIDC: the token proves the run belongs to the hydra-db
+# organization, which owns the io.github.hydra-db/* namespace. No secret.
+
+on:
+  workflow_run:
+    workflows: ["Publish to npm"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: mcp-registry-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish server.json to the MCP Registry
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.26
+      REGISTRY_URL: https://registry.modelcontextprotocol.io
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          # The commit that "Publish to npm" released, not a later main.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+
+      - name: Decide whether this version needs a listing
+        id: plan
+        run: |
+          set -euo pipefail
+          name=$(jq -r .name server.json)
+          pkg=$(node -p "require('./package.json').name")
+          version=$(node -p "require('./package.json').version")
+          mcp_name=$(node -p "require('./package.json').mcpName || ''")
+
+          if [ "${mcp_name}" != "${name}" ]; then
+            echo "::error::package.json mcpName (${mcp_name}) must equal server.json name (${name})."
+            exit 1
+          fi
+
+          # npm can take a short time to serve a version it just accepted.
+          found=""
+          for _ in $(seq 1 20); do
+            if npm view "${pkg}@${version}" version >/dev/null 2>&1; then
+              found=1
+              break
+            fi
+            sleep 15
+          done
+          if [ -z "${found}" ]; then
+            echo "::error::${pkg}@${version} is not on npm. The registry can list only a published version."
+            exit 1
+          fi
+
+          npm_mcp_name=$(npm view "${pkg}@${version}" mcpName 2>/dev/null || true)
+          if [ "${npm_mcp_name}" != "${name}" ]; then
+            echo "::notice::${pkg}@${version} on npm has no mcpName ${name}. It predates the registry listing; the next release gets listed."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          encoded=$(jq -rn --arg n "${name}" '$n|@uri')
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            "${REGISTRY_URL}/v0/servers/${encoded}/versions/${version}")
+          case "${status}" in
+            200)
+              echo "::notice::${name} ${version} is already in the MCP Registry; nothing to publish."
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+              ;;
+            404)
+              echo "publish=true" >> "$GITHUB_OUTPUT"
+              echo "version=${version}" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::The MCP Registry answered ${status} for ${name} ${version}."
+              exit 1
+              ;;
+          esac
+
+      # server.json keeps the version of the last listed release. The listing
+      # must name the version npm just shipped, so take it from package.json.
+      - name: Set the version in server.json
+        if: steps.plan.outputs.publish == 'true'
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          jq --arg v "${VERSION}" '.version = $v | .packages |= map(.version = $v)' \
+            server.json > server.json.tmp
+          mv server.json.tmp server.json
+          cat server.json
+
+      - name: Install cosign
+        if: steps.plan.outputs.publish == 'true'
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      - name: Download and verify mcp-publisher
+        if: steps.plan.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "${archive}" "${base_url}/${archive}"
+          curl --fail --location --silent --show-error --output "${archive}.sigstore.json" "${base_url}/${archive}.sigstore.json"
+          cosign verify-blob \
+            --bundle "${archive}.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "${archive}"
+          tar xzf "${archive}" mcp-publisher
+          rm -f "${archive}" "${archive}.sigstore.json"
+
+      - name: Validate server.json
+        if: steps.plan.outputs.publish == 'true'
+        run: ./mcp-publisher validate server.json
+
+      - name: Authenticate to the MCP Registry
+        if: steps.plan.outputs.publish == 'true'
+        run: ./mcp-publisher login github-oidc
+
+      - name: Publish to the MCP Registry
+        if: steps.plan.outputs.publish == 'true'
+        run: ./mcp-publisher publish server.json
