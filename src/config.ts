@@ -70,6 +70,28 @@ const DEFAULT_GRAPH_COLLECTION = "default";
 // The host the dashboard is served from. app.hydradb.com only redirects here.
 const DEFAULT_DASHBOARD_URL = "https://dashboard.hydradb.com";
 
+// The no-sign-up hosted database is not live yet. When it ships, set this to
+// its command (one line) and it is printed as the first hosted step.
+const HOSTED_INSTANT_SETUP: string | null = null;
+
+/**
+ * The setup choice for a stdio start with no API key: hosted first, then local.
+ * Plain lines with exact commands, so an agent can finish setup without the
+ * docs. The HydraDB CLI and the coding-agent plugins print the same options.
+ */
+export function noApiKeyMessage(instantSetup = HOSTED_INSTANT_SETUP): string {
+	return [
+		"No API key configured. Choose one option:",
+		"1. Hosted HydraDB (recommended):",
+		...(instantSetup ? [`   Start now, no sign-up: ${instantSetup}`] : []),
+		`   Get an API key: ${DEFAULT_DASHBOARD_URL}/keys`,
+		"   Then set HYDRADB_API_KEY and HYDRADB_DATABASE in this MCP server's env and restart it.",
+		"2. Local dev mode (free, no account):",
+		'   pip install "selfgraph[mcp]" && selfgraph install',
+		"   A later release adds a command to move local data to hosted.",
+	].join("\n");
+}
+
 /**
  * Env flags accept the usual spellings, not just `1`.
  *
@@ -161,9 +183,7 @@ export function resolveConfig(
 	const apiKey = readEnv(env, "HYDRADB_API_KEY", "HYDRA_DB_API_KEY", warn);
 
 	if (!apiKey) {
-		throw new Error(
-			"HYDRADB_API_KEY (or its deprecated alias HYDRA_DB_API_KEY) environment variable is required",
-		);
+		throw new Error(noApiKeyMessage());
 	}
 
 	const database = readEnv(env, "HYDRADB_DATABASE", "HYDRA_DB_TENANT_ID", warn);

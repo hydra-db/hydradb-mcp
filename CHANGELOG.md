@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The stdio server started with no API key now prints a setup choice, hosted
+  first, instead of "HYDRADB_API_KEY ... environment variable is required":
+  hosted HydraDB (get a key at https://dashboard.hydradb.com/keys, then set
+  `HYDRADB_API_KEY` and `HYDRADB_DATABASE`), or free local dev mode with
+  SelfGraph (`pip install "selfgraph[mcp]" && selfgraph install`). It still
+  exits 1 with nothing on stdout. Nothing changes when a key is set.
 - Hosted tool-call analytics name the caller. Each `$mcp_tool_call` carries
   `workspace_id`, `user_id`, the public `api_key_id`, `$groups.workspace`,
   `is_internal`, `mcp_session_id` and HydraDB's `request_id`, read from the

@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { resolveConfig, resolveConnectorConfig, resolveDatabaseToolsConfig } from "../src/config.js";
+import {
+	noApiKeyMessage,
+	resolveConfig,
+	resolveConnectorConfig,
+	resolveDatabaseToolsConfig,
+} from "../src/config.js";
 import { LogLevel, resolveLogLevel } from "../src/logger.js";
 
 // A fresh warning sink per call keeps assertions isolated from the module-level
@@ -144,6 +149,22 @@ test("missing required config throws naming the canonical variable", () => {
 		() => resolveConfig({ HYDRADB_API_KEY: "key" }, warn),
 		/HYDRADB_DATABASE/,
 	);
+});
+
+test("no API key throws the setup choice: hosted first, then local dev mode", () => {
+	const { warn } = collect();
+	assert.throws(
+		() => resolveConfig({}, warn),
+		(error: Error) => error.message === noApiKeyMessage() && error.message.startsWith("No API key configured."),
+	);
+	const lines = noApiKeyMessage().split("\n");
+	assert.ok(lines.indexOf("1. Hosted HydraDB (recommended):") < lines.indexOf("2. Local dev mode (free, no account):"));
+	assert.ok(!noApiKeyMessage().includes("no sign-up"), "nothing names the instant database before it ships");
+});
+
+test("the instant hosted setup, once set, is the first hosted step", () => {
+	const lines = noApiKeyMessage("hydradb claim").split("\n");
+	assert.equal(lines[lines.indexOf("1. Hosted HydraDB (recommended):") + 1], "   Start now, no sign-up: hydradb claim");
 });
 
 test("timeout and retry overrides are read when set", () => {
