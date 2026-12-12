@@ -170,6 +170,29 @@ test("hydradb-mcp --version prints the version and exits 0 without a server", as
 	assert.equal(r.stderr(), "");
 });
 
+test("stdio with no API key prints the hosted-first setup choice and exits 1", async () => {
+	const r = run([]);
+
+	assert.equal(await r.exited, 1);
+	assert.equal(r.stdout(), "", "stdout is JSON-RPC only");
+
+	const lines = r.stderr().split("\n").map((line) => line.trim());
+
+	const order = [
+		"Error: No API key configured. Choose one option:",
+		"1. Hosted HydraDB (recommended):",
+		"Get an API key: https://dashboard.hydradb.com/keys",
+		"Then set HYDRADB_API_KEY and HYDRADB_DATABASE in this MCP server's env and restart it.",
+		"2. Local dev mode (free, no account):",
+		'pip install "selfgraph[mcp]" && selfgraph install',
+	];
+
+	const at = order.map((want) => lines.indexOf(want));
+
+	assert.ok(!at.includes(-1), `missing a line in:\n${r.stderr()}`);
+	assert.deepEqual(at, [...at].sort((a, b) => a - b), "hosted comes before local");
+});
+
 test("an unknown argument warns on stderr and stdout stays pure JSON-RPC", async () => {
 	const r = run(["htpp"], { HYDRADB_API_KEY: "test-key", HYDRADB_DATABASE: "test-db" });
 
