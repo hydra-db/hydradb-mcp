@@ -1,0 +1,58 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.hydra-db/hydradb-memory",
+  "title": "Hydra DB",
+  "description": "Persistent memory for AI agents: recall, ingest, and knowledge-graph context across sessions.",
+  "websiteUrl": "https://docs.hydradb.com/plugins/mcp",
+  "repository": {
+    "url": "https://github.com/hydra-db/hydradb-mcp",
+    "source": "github",
+    "id": "1159278914"
+  },
+  "version": "1.11.2",
+  "packages": [
+    {
+      "registryType": "npm",
+      "registryBaseUrl": "https://registry.npmjs.org",
+      "identifier": "@hydradb/mcp",
+      "version": "1.11.2",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "HYDRADB_API_KEY",
+          "description": "Your Hydra DB API key.",
+          "isRequired": true,
+          "isSecret": true
+        },
+        {
+          "name": "HYDRADB_DATABASE",
+          "description": "Your Hydra DB database (tenant scope).",
+          "isRequired": true
+        },
+        {
+          "name": "HYDRADB_COLLECTION",
+          "description": "Collection (sub-tenant) inside the database. Unset means the workspace's own collection."
+        }
+      ]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://mcp.hydradb.com",
+      "headers": [
+        {
+          "name": "Authorization",
+          "description": "Bearer <your Hydra DB API key>. Not needed when the client signs in with OAuth.",
+          "isSecret": true
+        },
+        {
+          "name": "X-HydraDB-Database",
+          "description": "Default database (tenant scope). Without it, each tool call names a database."
+        }
+      ]
+    }
+  ]
+}

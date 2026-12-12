@@ -1,6 +1,7 @@
 {
   "name": "@hydradb/mcp",
   "version": "1.11.2",
+  "mcpName": "io.github.hydra-db/hydradb-memory",
   "description": "MCP server for Hydra DB: State-of-the-art agentic memory with recall, ingest, and knowledge graph context",
   "license": "Apache-2.0",
   "repository": {
