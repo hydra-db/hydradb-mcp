@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.11.3] - 2026-12-11
+
 ### Changed
 
 - Hosted tool-call analytics name the caller. Each `$mcp_tool_call` carries
@@ -58,6 +60,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   connection's `initialize` request. A failed call now has HydraDB's error
   code in `hydradb_error_code` (for example `DATABASE_NOT_FOUND`), never the
   message.
+- `hydradb_query` accepts `collections` as an object of weights, for example
+  `{ "policies": 2, "handbook": 1 }`, as well as a list of names. Before, the
+  tool schema refused the object form. An empty list or object, and a negative
+  or non-finite weight, are refused. Each named collection is still checked.
+- On the HTTP server, a request with no API key can no longer choose the
+  database or the graph database. It runs with the operator's key, so it now
+  uses only `HYDRADB_DATABASE` and the operator's graph database settings, and
+  ignores `X-HydraDB-Database` and `X-HydraDB-Graph-Database`.
+- On the HTTP server, the collection now follows the same rule as the
+  database. A request with no API key uses only the operator's
+  `HYDRADB_COLLECTION` and ignores `X-HydraDB-Collection`. A request with its
+  own API key uses only the `X-HydraDB-Collection` header, and never the
+  operator's collection. OAuth sign-ins do not change.
 
 ## [1.11.2] - 2026-12-09
 
