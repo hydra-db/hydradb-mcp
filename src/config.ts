@@ -166,13 +166,10 @@ export function resolveConfig(
 		);
 	}
 
-	const database = readEnv(env, "HYDRADB_DATABASE", "HYDRA_DB_TENANT_ID", warn);
-
-	if (!database) {
-		throw new Error(
-			"HYDRADB_DATABASE (or its deprecated alias HYDRA_DB_TENANT_ID) environment variable is required",
-		);
-	}
+	// Optional, as on the hosted server: a new user has a key but no database
+	// yet, and must still reach hydradb_databases and hydradb_database_create.
+	// Calls that need a database then fail with NoDatabaseError.
+	const database = readEnv(env, "HYDRADB_DATABASE", "HYDRA_DB_TENANT_ID", warn) ?? "";
 
 	// No fallback. Unset stays undefined so the request omits collection and
 	// the workspace decides.
