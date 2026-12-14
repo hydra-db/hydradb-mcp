@@ -50,7 +50,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",
-    "@oxlint/plugins": "1.78.0",
+    "@oxlint/plugins": "1.97.0",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/node": "^20",
