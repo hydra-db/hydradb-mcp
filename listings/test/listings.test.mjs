@@ -124,7 +124,7 @@ test("github-pr apply: forks, branches, writes and opens one PR; rerun is idempo
   assert.equal(r1.status, "submitted");
   assert.deepEqual(gh.writes.map((w) => w.method), ["POST", "POST", "PUT", "POST"]);
   assert.ok(gh.writes.some((w) => w.branch === "hydradb-mcp-1.11.4"));
-  assert.ok(gh.files["hydradb-listings-bot/awesome-remote-mcp-servers:README.md"].includes("| HydraDB | Database |"));
+  assert.ok(gh.files["hydradb-listings-bot/jaw9c-awesome-remote-mcp-servers:README.md"].includes("| HydraDB | Database |"));
   const r2 = await githubPr(entry("awesome-jaw9c"), run);
   assert.equal(r2.status, "open-pr");
   assert.equal(gh.writes.filter((w) => w.path.endsWith("/pulls")).length, 1, "no second PR");

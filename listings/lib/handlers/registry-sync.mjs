@@ -86,7 +86,8 @@ export async function registrySync(entry, run) {
       const r = await get(fetchImpl, `${settings.github_registry_url.replace(/\/$/, "")}/v0.1/servers?search=hydradb`);
       let servers = [];
       try { servers = JSON.parse(r.text).servers ?? []; } catch {}
-      const hit = servers.find((s) => JSON.stringify(s).toLowerCase().includes("hydradb"));
+      const want = ctx.registryName.toLowerCase();
+      const hit = servers.find((s) => String(s.server?.name ?? s.name ?? "").toLowerCase() === want);
       if (!r.ok) { result.status = "unknown"; result.actions.push(`GitHub MCP Registry answered ${r.status || r.error}`); break; }
       if (hit) {
         const v = hit.server?.version;

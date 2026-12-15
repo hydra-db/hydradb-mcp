@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 import { render, missingVars } from "../context.mjs";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { insertEntry } from "../insert.mjs";
+import { GitHub } from "../github.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -116,7 +117,7 @@ export async function githubPr(entry, run) {
   writeFileSync(resolve(pdir, "pr.md"), `# ${title}\n\nTarget: ${upstream}\n\n${body}\n`);
   if (changes.length) result.actions.push(`planned content saved under prs/${entry.id}/`);
 
-  const fork = owner ? `${owner}/${upstream.split("/")[1]}` : "<pr-account>/" + upstream.split("/")[1];
+  const fork = owner ? GitHub.forkName(upstream, owner) : `<pr-account>/${upstream.replace("/", "-")}`;
   result.branch = branch;
   if (open) {
     result.actions.push(`found open PR #${open.number} (${open.html_url})`);
@@ -151,14 +152,36 @@ export async function githubPr(entry, run) {
   const upSha = await gh.branchSha(upstream, base);
   if (!f.created) await gh.syncFork(f.fork, base);
   if (open) {
+    // Keep edits that maintainers pushed to the open PR branch. For list
+    // entries, insert into the branch's current file. For whole files
+    // (Docker), only replace a file that still matches what we wrote.
     const prBranch = open.head.ref;
     let updated = false;
+    const conflicts = [];
     for (const c of changes) {
       const cur = await gh.file(f.fork, c.path, prBranch);
-      if (!cur || cur.content !== c.content) {
-        await gh.putFile(f.fork, c.path, prBranch, c.content, `Update HydraDB MCP listing for ${ctx.version}`, cur?.sha);
+      let next = c.content;
+      if (cur && !entry.files) {
+        if (cur.content.includes(entry.listed_marker)) continue;
+        const noNewline = !cur.content.endsWith("\n");
+        const rendered = render(readFileSync(resolve(listingsDir, entry.template), "utf8"), ctx);
+        const ins = insertEntry(noNewline ? cur.content + "\n" : cur.content, entry.insert, entry.listed_marker, rendered);
+        next = noNewline && ins.changed && ins.text.endsWith("\n") ? ins.text.slice(0, -1) : ins.text;
+      } else if (cur && entry.files && cur.content !== c.content && cur.content !== c.before) {
+        conflicts.push(c.path);
+        continue;
+      }
+      if (!cur || cur.content !== next) {
+        await gh.putFile(f.fork, c.path, prBranch, next, `Update HydraDB MCP listing for ${ctx.version}`, cur?.sha);
         updated = true;
       }
+    }
+    if (conflicts.length) {
+      result.status = "needs-human";
+      result.url = open.html_url;
+      result.actions.push(`PR #${open.number}: ${conflicts.join(", ")} changed on the PR branch; not overwritten`);
+      result.manual = [`Review the edits on PR #${open.number} (${upstream}) and update ${conflicts.join(", ")} by hand.`];
+      return result;
     }
     if (open.title !== title || (open.body ?? "") !== body) await gh.updatePull(upstream, open.number, { title, body });
     result.actions.push(updated ? `updated PR #${open.number}` : `PR #${open.number} already up to date`);

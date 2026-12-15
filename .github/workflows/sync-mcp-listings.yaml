@@ -22,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       apply:
-        description: "Submit for real (otherwise dry run)"
+        description: "Submit for real. Only takes effect when the LISTINGS_APPLY variable is true; otherwise dry run"
         type: boolean
         default: false
       only:
@@ -91,7 +91,10 @@ jobs:
         run: |
           set -euo pipefail
           mode="--dry-run"
-          if [ "$EVENT" = "workflow_dispatch" ] && [ "$INPUT_APPLY" = "true" ]; then mode="--apply"; fi
+          if [ "$EVENT" = "workflow_dispatch" ] && [ "$INPUT_APPLY" = "true" ] && [ "$VAR_APPLY" = "true" ]; then mode="--apply"; fi
+          if [ "$EVENT" = "workflow_dispatch" ] && [ "$INPUT_APPLY" = "true" ] && [ "$VAR_APPLY" != "true" ]; then
+            echo "apply was requested, but the LISTINGS_APPLY repository variable is not true; running dry"
+          fi
           if [ "$EVENT" = "workflow_run" ] && [ "$VAR_APPLY" = "true" ]; then mode="--apply"; fi
           if [ "$EVENT" = "schedule" ]; then mode="--verify"; fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
@@ -135,6 +138,7 @@ jobs:
           chmod 600 "$HOME/.lobehub-market/user-credentials.json"
 
       - name: Run the listing sync
+        id: sync
         if: steps.gate.outputs.relevant == 'true'
         env:
           MODE: ${{ steps.mode.outputs.mode }}
@@ -147,10 +151,15 @@ jobs:
           if [ "$MODE" = "--apply" ]; then args+=("--summary-issue"); fi
           node listings/sync.mjs "${args[@]}"
 
+      # Also runs when the sync failed, so state from directories that did
+      # succeed is kept. A failed run does not move lastRun forward.
       - name: Save state to the listings-state branch
-        if: steps.gate.outputs.relevant == 'true' && steps.mode.outputs.mode == '--apply'
+        if: >-
+          !cancelled() && steps.gate.outputs.relevant == 'true' && steps.mode.outputs.mode == '--apply' &&
+          (steps.sync.outcome == 'success' || steps.sync.outcome == 'failure')
         run: |
           set -euo pipefail
+          if [ ! -f listings-out/state.json ]; then echo "no state file to save"; exit 0; fi
           tmp=$(mktemp -d)
           cp listings-out/state.json "$tmp/state.json"
           cd "$tmp"

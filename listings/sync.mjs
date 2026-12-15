@@ -145,8 +145,13 @@ export async function main(argv, overrides = {}) {
   writeFileSync(resolve(outDir, "results.json"), JSON.stringify({ version: ctx.version, registryName: ctx.registryName, dryRun, warnings, results }, null, 2) + "\n");
   if (!dryRun) {
     // lastRun is what listings/gate.sh compares the next release against.
-    const sha = gitHead(root);
-    state.lastRun = { version: ctx.version, ...(sha ? { sha } : {}), at: new Date().toISOString() };
+    // Only a successful run over all directories moves it forward, so a
+    // partial (--only) or failed run cannot make the next release skip.
+    const failed = results.some((r) => r.status === "error");
+    if (!args.only.length && !failed) {
+      const sha = gitHead(root);
+      state.lastRun = { version: ctx.version, ...(sha ? { sha } : {}), at: new Date().toISOString() };
+    }
     writeFileSync(statePath, JSON.stringify(state, null, 2) + "\n");
   }
 
@@ -164,7 +169,10 @@ export async function main(argv, overrides = {}) {
   }
 
   if (args.summaryIssue && !dryRun) {
-    await upsertSummaryIssue(gh, settings, summary);
+    // The summary issue lives in this repo. Use the workflow token, since the
+    // submission token may only have access to public repos elsewhere.
+    const summaryGh = overrides.summaryGh ?? (process.env.GITHUB_TOKEN ? new GitHub({ token: process.env.GITHUB_TOKEN, allowWrites: true }) : gh);
+    await upsertSummaryIssue(summaryGh, settings, summary);
   }
   return results.some((r) => r.status === "error") ? 1 : 0;
 }
@@ -172,10 +180,11 @@ export async function main(argv, overrides = {}) {
 export async function upsertSummaryIssue(gh, settings, summary) {
   const repo = settings.source_repo;
   const title = settings.summary_issue_title;
-  const r = await gh.get(`/repos/${repo}/issues?state=open&per_page=100`);
-  const existing = r.ok ? r.json.find((i) => i.title === title && !i.pull_request) : null;
+  const issues = await gh.openIssues(repo);
+  const existing = issues.find((i) => i.title === title && !i.pull_request);
   if (existing) {
-    await gh.request("PATCH", `/repos/${repo}/issues/${existing.number}`, { body: summary });
+    const u = await gh.request("PATCH", `/repos/${repo}/issues/${existing.number}`, { body: summary });
+    if (!u.ok) throw new Error(`updating summary issue #${existing.number} on ${repo}: ${u.status}`);
     return existing.number;
   }
   const issue = await gh.createIssue(repo, { title, body: summary });

@@ -72,7 +72,7 @@ PRs and issues on outside directory repos are opened by a dedicated HydraDB bot 
 - workflow_dispatch with apply (default false) and only.
 - Weekly cron (Mondays 06:17 UTC = 01:17 Toronto): read-only --verify.
 
-Real submissions need the repository variable LISTINGS_APPLY=true. Without it every run is a dry run.
+Real submissions need the repository variable LISTINGS_APPLY=true, for release runs and manual runs alike. A manual run with apply set still runs dry unless LISTINGS_APPLY is true. Without it every run is a dry run.
 
 **Early exit for irrelevant releases.** "Publish to npm" runs on every push to main, so the sync workflow is also triggered by pushes that are not releases. After checkout (full history), the first step, "Skip if nothing listing-relevant changed" (id gate), runs listings/gate.sh. It reads state.json from the listings-state branch, which records the last synced version and commit in lastRun (written by an apply run, saved by the workflow). The run continues if, since that commit, something under listings/, server.json or .github/workflows/sync-mcp-listings.yaml changed, or if the package.json version at the released commit differs from the last synced version. Comparing with the last synced version, rather than the previous commit, also catches a release pushed as two or more commits. Otherwise the step logs "nothing listing-relevant changed, skipping", every later step is skipped, and the run ends green as a no-op. Manual (workflow_dispatch) and weekly scheduled runs always continue. If there is no state yet, the fetch fails, or the recorded commit is unavailable, the step runs the sync to be safe. The triggers and the job if condition are unchanged. Tests: node --test listings/test/*.test.mjs (also run in CI).
 
@@ -96,7 +96,7 @@ Real submissions need the repository variable LISTINGS_APPLY=true. Without it ev
 | LOBEHUB_USER_CREDENTIALS | secret | LobeHub CLI login (contents of user-credentials.json) |
 | GITHUB_TOKEN (built-in) | token | Summary issue and listings-state branch in this repo; read-only GitHub calls in dry runs |
 | LISTINGS_SUPPORT_EMAIL, LISTINGS_LOGO_URL | variables | Template values |
-| LISTINGS_APPLY | variable | Enables real submissions on release runs |
+| LISTINGS_APPLY | variable | Enables real submissions on release runs and manual runs |
 | LISTINGS_REGISTRY_NAME | variable | Optional namespace override |
 
 ## The 19 directories

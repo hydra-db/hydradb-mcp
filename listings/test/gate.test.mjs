@@ -194,9 +194,40 @@ test("runner records the synced version and commit in state on apply, not on dry
   await main(["--root", repo, "--out", dryOut, "--state", join(dryOut, "state.json")], { gh: new MockGitHub({ repos, files: {} }), fetchImpl });
   assert.ok(!existsSync(join(dryOut, "state.json")), "dry run writes no state");
 
+  const files = {
+    "hydra-db/hydradb-mcp:README.md": "readme",
+    "punkpeye/awesome-mcp-servers:README.md": "### 🧠 <a name=\"knowledge--memory\"></a>Knowledge & Memory\n- [huggingface/funes](x)\n",
+    "punkpeye/awesome-remote-mcp-servers:README.md": "### 🧠 <a name=\"knowledge--memory\"></a>Knowledge & Memory\n- [Hunchful](h)\n",
+    "appcypher/awesome-mcp-servers:README.md": "## 🗄️ <a name=\"databases\"></a>Databases\n- a\n",
+    "jaw9c/awesome-remote-mcp-servers:README.md": "| Name | Category | URL | Authentication | Maintainer |\n|------|---|---|---|---|\n| Instant | S | x | y | z |\n",
+    "TensorBlock/awesome-mcp-servers:docs/knowledge-management--memory.md": "## 🧠 Knowledge Management & Memory\n- a\n",
+  };
   const out = mkdtempSync(join(tmpdir(), "listings-state-apply-"));
-  await main(["--apply", "--root", repo, "--out", out, "--state", join(out, "state.json")], { gh: new MockGitHub({ repos, files: {} }), fetchImpl });
+  await main(["--apply", "--root", repo, "--out", out, "--state", join(out, "state.json")], { gh: new MockGitHub({ repos, files }), fetchImpl });
   const state = JSON.parse(readFileSync(join(out, "state.json"), "utf8"));
   assert.equal(state.lastRun.version, "1.11.4");
   assert.equal(state.lastRun.sha, head);
+});
+
+test("a partial (--only) apply or a failed apply does not move lastRun forward", async () => {
+  const { main } = await import("../sync.mjs");
+  const { MockGitHub, mockFetch } = await import("./mock-github.mjs");
+  const repo = mkdtempSync(join(tmpdir(), "listings-state-partial-"));
+  writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "@hydradb/mcp", version: "1.11.4", mcpName: "com.hydradb/mcp" }));
+  writeFileSync(join(repo, "server.json"), readFileSync(join(listingsDir, "..", "server.json")));
+  const fetchImpl = mockFetch({ "registry.modelcontextprotocol.io": { status: 404 }, "api.mcp.github.com": { body: { servers: [] } }, "glama.ai": { body: "" }, "market.lobehub.com": { body: "" } });
+  const previous = { version: 1, directories: {}, lastRun: { version: "1.11.3", sha: "abc" } };
+
+  const partial = mkdtempSync(join(tmpdir(), "listings-state-partial-out-"));
+  writeFileSync(join(partial, "state.json"), JSON.stringify(previous));
+  await main(["--apply", "--only", "official-registry", "--root", repo, "--out", partial, "--state", join(partial, "state.json")], { gh: new MockGitHub({ repos: {} }), fetchImpl });
+  assert.deepEqual(JSON.parse(readFileSync(join(partial, "state.json"), "utf8")).lastRun, previous.lastRun);
+
+  // Full apply where a directory errors (upstream README missing).
+  const failed = mkdtempSync(join(tmpdir(), "listings-state-failed-out-"));
+  writeFileSync(join(failed, "state.json"), JSON.stringify(previous));
+  const repos = { "hydra-db/hydradb-mcp": {}, "jaw9c/awesome-remote-mcp-servers": {} };
+  const code = await main(["--apply", "--root", repo, "--out", failed, "--state", join(failed, "state.json")], { gh: new MockGitHub({ repos, files: {} }), fetchImpl });
+  assert.equal(code, 1);
+  assert.deepEqual(JSON.parse(readFileSync(join(failed, "state.json"), "utf8")).lastRun, previous.lastRun);
 });

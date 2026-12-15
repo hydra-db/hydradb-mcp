@@ -35,7 +35,7 @@ export class MockGitHub {
     return { ok: true, status: 200, json: {} };
   }
   async ensureFork(upstream, owner) {
-    const fork = owner + "/" + upstream.split("/")[1];
+    const fork = owner + "/" + upstream.replace("/", "-");
     if (this.repos[fork]) return { fork, created: false };
     this.writes.push({ method: "POST", path: "/repos/" + upstream + "/forks" });
     this.repos[fork] = { fork: true, parent: { full_name: upstream } };
@@ -69,6 +69,9 @@ export class MockGitHub {
   async updatePull(upstream, number, data) {
     this.writes.push({ method: "PATCH", path: "/repos/" + upstream + "/pulls/" + number, data });
     return {};
+  }
+  async openIssues(repo) {
+    return (this.issues[repo] ?? []).filter((i) => i.state !== "closed");
   }
   async searchIssues(repo, query) {
     const q = (query.match(/"([^"]+)"/) ?? [])[1] ?? "";

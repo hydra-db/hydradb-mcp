@@ -67,14 +67,20 @@ export class GitHub {
     return r.json.object.sha;
   }
 
+  // Fork name includes the upstream owner, so two lists with the same repo
+  // name (for example punkpeye and jaw9c awesome-remote-mcp-servers) get
+  // separate forks under one account.
+  static forkName(upstream, owner) {
+    return `${owner}/${upstream.replace("/", "-")}`;
+  }
+
   async ensureFork(upstream, owner) {
     const up = await this.repo(upstream);
-    const name = up.name;
-    const forkName = `${owner}/${name}`;
+    const forkName = GitHub.forkName(upstream, owner);
     const existing = await this.get(`/repos/${forkName}`);
     if (existing.ok && existing.json.fork && existing.json.parent?.full_name === upstream) return { fork: forkName, created: false, defaultBranch: up.default_branch };
     if (existing.ok) throw new Error(`${forkName} exists but is not a fork of ${upstream}`);
-    const r = await this.request("POST", `/repos/${upstream}/forks`, { default_branch_only: true });
+    const r = await this.request("POST", `/repos/${upstream}/forks`, { default_branch_only: true, name: forkName.split("/")[1] });
     if (!r.ok && r.status !== 202) throw new Error(`forking ${upstream} failed: ${r.status}`);
     return { fork: forkName, created: true, defaultBranch: up.default_branch, pending: true };
   }
@@ -104,15 +110,17 @@ export class GitHub {
   // PRs from `owner` whose head branch starts with prefix, any state.
   async pullsFromOwner(upstream, owner, prefix) {
     const out = [];
-    for (let page = 1; page <= 5; page++) {
+    // Read every page. If the scan cannot finish, throw rather than report
+    // "no earlier submission".
+    for (let page = 1; page <= 50; page++) {
       const r = await this.get(`/repos/${upstream}/pulls?state=all&per_page=100&page=${page}&sort=created&direction=desc`);
       if (!r.ok) throw new Error(`listing PRs on ${upstream}: ${r.status}`);
       for (const pr of r.json) {
         if (pr.head?.user?.login?.toLowerCase() === owner.toLowerCase() && pr.head?.ref?.startsWith(prefix)) out.push(pr);
       }
-      if (r.json.length < 100) break;
+      if (r.json.length < 100) return out;
     }
-    return out;
+    throw new Error(`listing PRs on ${upstream}: more than 5000 PRs, scan incomplete`);
   }
 
   async createPull(upstream, { title, body, head, base }) {
@@ -127,10 +135,31 @@ export class GitHub {
     return r.json;
   }
 
+  // All matching issues, across pages. Throws if the search is incomplete.
   async searchIssues(repo, query) {
-    const r = await this.get(`/search/issues?q=${encodeURIComponent(`repo:${repo} ${query}`)}&per_page=50`);
-    if (!r.ok) throw new Error(`searching issues on ${repo}: ${r.status}`);
-    return r.json.items ?? [];
+    const items = [];
+    for (let page = 1; page <= 10; page++) {
+      const r = await this.get(`/search/issues?q=${encodeURIComponent(`repo:${repo} ${query}`)}&per_page=100&page=${page}`);
+      if (!r.ok) throw new Error(`searching issues on ${repo}: ${r.status}`);
+      if (r.json.incomplete_results) throw new Error(`searching issues on ${repo}: GitHub returned incomplete results`);
+      const batch = r.json.items ?? [];
+      items.push(...batch);
+      const total = r.json.total_count ?? items.length;
+      if (batch.length < 100 || items.length >= total) return items;
+    }
+    throw new Error(`searching issues on ${repo}: more than 1000 matches, scan incomplete`);
+  }
+
+  // Open issues in a repo, across pages. Throws if the list cannot be read.
+  async openIssues(repo) {
+    const items = [];
+    for (let page = 1; page <= 50; page++) {
+      const r = await this.get(`/repos/${repo}/issues?state=open&per_page=100&page=${page}`);
+      if (!r.ok) throw new Error(`listing issues on ${repo}: ${r.status}`);
+      items.push(...r.json);
+      if (r.json.length < 100) return items;
+    }
+    throw new Error(`listing issues on ${repo}: more than 5000 open issues, scan incomplete`);
   }
 
   async createIssue(repo, { title, body, labels }) {
