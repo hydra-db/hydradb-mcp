@@ -126,6 +126,7 @@ export async function registrySync(entry, run) {
         result.actions.push(`onboarding request waits until ${ctx.registryName} is published to the Official Registry (manual publish, owner TBD)`);
       } else {
         result.actions.push(`would post the onboarding comment in ${entry.onboarding_discussion.repo} discussion #${entry.onboarding_discussion.number} (a person posts it)`);
+
         if (entry.template && run.outDir) {
           mkdirSync(run.outDir, { recursive: true });
           writeFileSync(resolve(run.outDir, "github-onboarding.md"), render(readFileSync(resolve(run.listingsDir, entry.template), "utf8"), ctx));
