@@ -35,7 +35,11 @@ on:
 permissions: {}
 
 concurrency:
-  group: mcp-listings-sync
+  # Scheduled and manual dry runs get their own group, so they cannot replace a
+  # queued release run. Manual runs with apply share the release group.
+  group: >-
+    mcp-listings-${{ github.event_name == 'schedule' ||
+    (github.event_name == 'workflow_dispatch' && inputs.apply != true) && 'readonly' || 'sync' }}
   cancel-in-progress: false
 
 jobs:
@@ -53,8 +57,6 @@ jobs:
       contents: write   # listings-state branch (state.json)
       issues: write     # summary issue
     env:
-      LISTINGS_GITHUB_TOKEN: ${{ secrets.LISTINGS_GITHUB_TOKEN }}
-      LOBEHUB_USER_CREDENTIALS: ${{ secrets.LOBEHUB_USER_CREDENTIALS }}
       LISTINGS_SUPPORT_EMAIL: ${{ vars.LISTINGS_SUPPORT_EMAIL }}
       LISTINGS_LOGO_URL: ${{ vars.LISTINGS_LOGO_URL }}
       LISTINGS_REGISTRY_NAME: ${{ vars.LISTINGS_REGISTRY_NAME }}
@@ -62,12 +64,12 @@ jobs:
 
     steps:
       - name: Checkout the released commit
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           # Full history, so the gate can diff against the last synced commit.
           fetch-depth: 0
-          persist-credentials: true
+          persist-credentials: false
 
       - name: Skip if nothing listing-relevant changed
         id: gate
@@ -76,7 +78,7 @@ jobs:
           RELEASED_SHA: ${{ github.event.workflow_run.head_sha }}
         run: bash listings/gate.sh
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.gate.outputs.relevant == 'true'
         with:
           node-version: "22"
@@ -91,7 +93,10 @@ jobs:
         run: |
           set -euo pipefail
           mode="--dry-run"
-          if [ "$EVENT" = "workflow_dispatch" ] && [ "$INPUT_APPLY" = "true" ] && [ "$VAR_APPLY" = "true" ]; then mode="--apply"; fi
+          if [ "$EVENT" = "workflow_dispatch" ] && [ "$INPUT_APPLY" = "true" ] && [ "$VAR_APPLY" = "true" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then mode="--apply"; fi
+          if [ "$EVENT" = "workflow_dispatch" ] && [ "$INPUT_APPLY" = "true" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "apply was requested from $GITHUB_REF; apply runs only from main, running dry"
+          fi
           if [ "$EVENT" = "workflow_dispatch" ] && [ "$INPUT_APPLY" = "true" ] && [ "$VAR_APPLY" != "true" ]; then
             echo "apply was requested, but the LISTINGS_APPLY repository variable is not true; running dry"
           fi
@@ -131,6 +136,8 @@ jobs:
 
       - name: Restore LobeHub credentials
         if: steps.gate.outputs.relevant == 'true' && steps.mode.outputs.mode == '--apply' && env.LOBEHUB_USER_CREDENTIALS != ''
+        env:
+          LOBEHUB_USER_CREDENTIALS: ${{ secrets.LOBEHUB_USER_CREDENTIALS }}
         run: |
           set -euo pipefail
           mkdir -p "$HOME/.lobehub-market"
@@ -144,6 +151,8 @@ jobs:
           MODE: ${{ steps.mode.outputs.mode }}
           ONLY: ${{ inputs.only }}
           GITHUB_TOKEN: ${{ github.token }}
+          LISTINGS_GITHUB_TOKEN: ${{ secrets.LISTINGS_GITHUB_TOKEN }}
+          LOBEHUB_USER_CREDENTIALS: ${{ secrets.LOBEHUB_USER_CREDENTIALS }}
         run: |
           set -euo pipefail
           args=("$MODE" "--state" "listings-out/state.json" "--out" "listings-out")
@@ -179,7 +188,7 @@ jobs:
 
       - name: Upload planned submissions
         if: always() && steps.gate.outputs.relevant == 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: mcp-listings-plan
           path: listings-out/

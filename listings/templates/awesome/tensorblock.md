@@ -1,1 +1,1 @@
-- [{{repoSlug}}]({{repoUrl}}): {{description}} Install: `npx -y {{npmPackage}}@latest` with `HYDRADB_API_KEY` and `HYDRADB_DATABASE`; or remote endpoint `{{remoteUrl}}`, streamable-http, OAuth or API key. {{license}}. Docs: {{docsUrl}}. Official MCP Registry id: `{{registryName}}`.
+- [{{repoSlug}}]({{repoUrl}}): {{description}} Install: `npx -y {{npmPackage}}@latest` with `HYDRADB_API_KEY` (`HYDRADB_DATABASE` is optional); or remote endpoint `{{remoteUrl}}`, streamable-http, OAuth or API key. {{license}}. Docs: {{docsUrl}}. Official MCP Registry id: `{{registryName}}`.

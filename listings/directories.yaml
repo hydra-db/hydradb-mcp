@@ -29,8 +29,9 @@ settings:
   # Account that owns the forks and opens PRs/issues on outside directory repos.
   # Decision: a dedicated HydraDB bot account, not created yet (name TBD).
   # Leave empty until it exists; empty = the account behind LISTINGS_GITHUB_TOKEN,
-  # so LISTINGS_GITHUB_TOKEN must be a fine-grained token from that bot account,
-  # limited to public repositories.
+  # so LISTINGS_GITHUB_TOKEN must be a classic personal access token from that
+  # bot account with only the public_repo scope. Fine-grained tokens cannot
+  # write to public repos the account does not own.
   pr_account: ""
   branch_prefix: hydradb-mcp-
   summary_issue_title: "MCP directory listings: status and manual steps"

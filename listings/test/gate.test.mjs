@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { execFileSync, spawnSync } from "node:child_process";
 
 const listingsDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
 const gate = join(listingsDir, "gate.sh");
 
 function sh(cwd, ...args) {
@@ -22,6 +23,7 @@ function setup() {
   execFileSync("git", ["clone", "-q", origin, work], { stdio: "ignore" });
   // Safety: this test repo's origin must be the throwaway bare repo, never GitHub.
   const url = sh(work, "remote", "get-url", "origin");
+
   if (url !== origin || !origin.startsWith(tmpdir())) throw new Error(`refusing to run: test origin is ${url}`);
   sh(work, "config", "user.name", "test");
   sh(work, "config", "user.email", "test@example.com");
@@ -34,12 +36,14 @@ function setup() {
   writeFileSync(join(work, "README.md"), "readme\n");
   commit(work, "initial 1.11.3");
   sh(work, "push", "-q", "origin", "main");
+
   return { base, origin, work };
 }
 
 function commit(work, msg) {
   sh(work, "add", "-A");
   sh(work, "commit", "-q", "-m", msg);
+
   return sh(work, "rev-parse", "HEAD");
 }
 
@@ -53,7 +57,7 @@ function setVersion(work, v) {
 // Publish state.json to the listings-state branch of origin.
 function putState(work, state) {
   const f = join(work, "..", "state.json");
-  writeFileSync(f, typeof state === "string" ? state : JSON.stringify(state));
+  writeFileSync(f, state.constructor === String ? state : JSON.stringify(state));
   const blob = sh(work, "hash-object", "-w", f);
   const tree = execFileSync("git", ["mktree"], { cwd: work, input: "100644 blob " + blob + "\tstate.json\n", encoding: "utf8" }).trim();
   const c = sh(work, "commit-tree", tree, "-m", "state");
@@ -65,12 +69,15 @@ function runGate(work, event, sha) {
   const summary = join(work, "..", "gh_summary");
   writeFileSync(out, "");
   writeFileSync(summary, "");
+
   const r = spawnSync("bash", [gate], {
     cwd: work,
     encoding: "utf8",
     env: { ...process.env, EVENT: event, RELEASED_SHA: sha ?? "", GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: summary, STATE_BRANCH: "listings-state" },
   });
+
   const m = readFileSync(out, "utf8").match(/^relevant=(true|false)$/m);
+
   return { code: r.status, relevant: m ? m[1] : null, log: r.stdout + r.stderr, summary: readFileSync(summary, "utf8") };
 }
 
@@ -182,12 +189,14 @@ test("runner records the synced version and commit in state on apply, not on dry
   g("add", "-A");
   g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init");
   const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
+
   const fetchImpl = mockFetch({
     "registry.modelcontextprotocol.io": { status: 404 },
     "api.mcp.github.com": { body: { servers: [] } },
     "glama.ai": { body: "<html></html>" },
     "market.lobehub.com": { body: "" },
   });
+
   const repos = { "hydra-db/hydradb-mcp": {}, "docker/mcp-registry": {}, "punkpeye/awesome-mcp-servers": {}, "punkpeye/awesome-remote-mcp-servers": {}, "appcypher/awesome-mcp-servers": {}, "jaw9c/awesome-remote-mcp-servers": {}, "TensorBlock/awesome-mcp-servers": {} };
 
   const dryOut = mkdtempSync(join(tmpdir(), "listings-state-dry-"));
@@ -202,6 +211,7 @@ test("runner records the synced version and commit in state on apply, not on dry
     "jaw9c/awesome-remote-mcp-servers:README.md": "| Name | Category | URL | Authentication | Maintainer |\n|------|---|---|---|---|\n| Instant | S | x | y | z |\n",
     "TensorBlock/awesome-mcp-servers:docs/knowledge-management--memory.md": "## 🧠 Knowledge Management & Memory\n- a\n",
   };
+
   const out = mkdtempSync(join(tmpdir(), "listings-state-apply-"));
   await main(["--apply", "--root", repo, "--out", out, "--state", join(out, "state.json")], { gh: new MockGitHub({ repos, files }), fetchImpl });
   const state = JSON.parse(readFileSync(join(out, "state.json"), "utf8"));

@@ -64,7 +64,7 @@ This pipeline never publishes to the registry; it only checks it. Between the np
 
 ## Account for outside PRs and issues
 
-PRs and issues on outside directory repos are opened by a dedicated HydraDB bot account. The account is not created yet (name TBD). settings.pr_account in listings/directories.yaml stays empty until then; empty means the account behind LISTINGS_GITHUB_TOKEN. LISTINGS_GITHUB_TOKEN must be a fine-grained token from that bot account, limited to public repositories, with permission to fork and to write contents and pull requests.
+PRs and issues on outside directory repos are opened by a dedicated HydraDB bot account. The account is not created yet (name TBD). settings.pr_account in listings/directories.yaml stays empty until then; empty means the account behind LISTINGS_GITHUB_TOKEN. LISTINGS_GITHUB_TOKEN must be a classic personal access token from that bot account, with only the public_repo scope. Fine-grained tokens cannot fork or open PRs and issues on public repos the account does not own. Keep the bot account out of any org, give the token an expiry, and rotate it before it expires. Until the token is set, dry runs skip the check for earlier PRs from the bot account.
 
 ## Triggers
 
@@ -72,14 +72,14 @@ PRs and issues on outside directory repos are opened by a dedicated HydraDB bot 
 - workflow_dispatch with apply (default false) and only.
 - Weekly cron (Mondays 06:17 UTC = 01:17 Toronto): read-only --verify.
 
-Real submissions need the repository variable LISTINGS_APPLY=true, for release runs and manual runs alike. A manual run with apply set still runs dry unless LISTINGS_APPLY is true. Without it every run is a dry run.
+Real submissions need the repository variable LISTINGS_APPLY=true, for release runs and manual runs alike. A manual run with apply set still runs dry unless LISTINGS_APPLY is true and the run is on main. Without it every run is a dry run.
 
-**Early exit for irrelevant releases.** "Publish to npm" runs on every push to main, so the sync workflow is also triggered by pushes that are not releases. After checkout (full history), the first step, "Skip if nothing listing-relevant changed" (id gate), runs listings/gate.sh. It reads state.json from the listings-state branch, which records the last synced version and commit in lastRun (written by an apply run, saved by the workflow). The run continues if, since that commit, something under listings/, server.json or .github/workflows/sync-mcp-listings.yaml changed, or if the package.json version at the released commit differs from the last synced version. Comparing with the last synced version, rather than the previous commit, also catches a release pushed as two or more commits. Otherwise the step logs "nothing listing-relevant changed, skipping", every later step is skipped, and the run ends green as a no-op. Manual (workflow_dispatch) and weekly scheduled runs always continue. If there is no state yet, the fetch fails, or the recorded commit is unavailable, the step runs the sync to be safe. The triggers and the job if condition are unchanged. Tests: node --test listings/test/*.test.mjs (also run in CI).
+**Early exit for irrelevant releases.** "Publish to npm" runs on every push to main, so the sync workflow is also triggered by pushes that are not releases. After checkout (full history), the first step, "Skip if nothing listing-relevant changed" (id gate), runs listings/gate.sh. It reads state.json from the listings-state branch, which records the last synced version and commit in lastRun (written by an apply run, saved by the workflow). Until the first successful apply run saves lastRun, there is no state to compare with, so every push to main runs the sync. After that, the run continues if, since that commit, something under listings/, server.json or .github/workflows/sync-mcp-listings.yaml changed, or if the package.json version at the released commit differs from the last synced version. Comparing with the last synced version, rather than the previous commit, also catches a release pushed as two or more commits. Otherwise the step logs "nothing listing-relevant changed, skipping", every later step is skipped, and the run ends green as a no-op. Manual (workflow_dispatch) and weekly scheduled runs always continue. If there is no state yet, the fetch fails, or the recorded commit is unavailable, the step runs the sync to be safe. Tests: node --test listings/test/*.test.mjs (also run in CI).
 
 ## Setup
 
 1. Namespace: com.hydradb/mcp (settled).
-2. Create the dedicated HydraDB bot account. Add secret LISTINGS_GITHUB_TOKEN: a fine-grained token from that bot account, limited to public repositories, with permission to fork and to write contents and pull requests.
+2. Create the dedicated HydraDB bot account. Create the dedicated HydraDB bot account. Add secret LISTINGS_GITHUB_TOKEN: a classic personal access token from that bot account, with only the public_repo scope.
 3. Name the owner of the manual registry publish (TBD).
 4. Set variables LISTINGS_SUPPORT_EMAIL and LISTINGS_LOGO_URL (public HTTPS URL of listings/assets/logo-400.png).
 5. LobeHub, once: a person runs lhm login, lhm github connect and claims hydra-db-hydradb-mcp; store ~/.lobehub-market/user-credentials.json as LOBEHUB_USER_CREDENTIALS.
@@ -92,7 +92,7 @@ Real submissions need the repository variable LISTINGS_APPLY=true, for release r
 
 | Name | Kind | Used for |
 | --- | --- | --- |
-| LISTINGS_GITHUB_TOKEN | secret | Forks, branches, PRs and issues on other repos. Fine-grained token from the dedicated HydraDB bot account (TBD), limited to public repositories |
+| LISTINGS_GITHUB_TOKEN | secret | Forks, branches, PRs and issues on other repos. Classic personal access token from the dedicated HydraDB bot account (TBD), public_repo scope only |
 | LOBEHUB_USER_CREDENTIALS | secret | LobeHub CLI login (contents of user-credentials.json) |
 | GITHUB_TOKEN (built-in) | token | Summary issue and listings-state branch in this repo; read-only GitHub calls in dry runs |
 | LISTINGS_SUPPORT_EMAIL, LISTINGS_LOGO_URL | variables | Template values |
@@ -127,7 +127,7 @@ The checklist has 19 rows; row 18 groups three lists, so the config has 21 entri
 | 18c | TensorBlock/awesome-mcp-servers | github-pr | Partial | PR automated; maintainers merge. |
 | 19 | Smithery | manual | Not possible | No self-publish route since 31 Oct 2026. |
 
-Count by checklist row (19): **2 automated** (Official Registry, PulseMCP), **9 partial** (Glama connector, Glama server, GitHub/VS Code, Docker, LobeHub, both punkpeye lists, Cline, other lists), **8 manual or not possible** (Claude, Cursor Marketplace, Antigravity, mcpservers.org, mcp.so, cursor.directory, OpenAI, Smithery). By the 21 entries: 2 automated, 10 partial, 9 manual/not possible.
+Count by checklist row (19): **1 automated** (PulseMCP), **1 automated check with a manual publish** (Official Registry), **9 partial** (Glama connector, Glama server, GitHub/VS Code, Docker, LobeHub, both punkpeye lists, Cline, other lists), **8 manual or not possible** (Claude, Cursor Marketplace, Antigravity, mcpservers.org, mcp.so, cursor.directory, OpenAI, Smithery). By the 21 entries: 1 automated, 1 automated check with a manual publish, 10 partial, 9 manual/not possible.
 
 "Partial" means the submission or check is automated but a person still has to merge, review, claim, or do a one-time login.
 
@@ -139,4 +139,4 @@ Count by checklist row (19): **2 automated** (Official Registry, PulseMCP), **9 
 
 ## Test results
 
-See test-results.txt (15/15 unit tests pass) and dry-run-1.11.4.txt / dry-run-1.11.4/ (dry run against 1.11.4 with live read-only checks, 0 GitHub writes).
+CI runs the listings tests on every PR (listings tests job): node --test listings/test/*.test.mjs.

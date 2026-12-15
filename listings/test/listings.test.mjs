@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,16 +20,19 @@ function fakeRoot(version = "1.11.4", mcpName = "com.hydradb/mcp") {
   const root = mkdtempSync(join(tmpdir(), "listings-root-"));
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: "@hydradb/mcp", version, mcpName, license: "Apache-2.0" }));
   writeFileSync(join(root, "server.json"), readFileSync(join(listingsDir, "..", "server.json")));
+
   return root;
 }
 
 const cfg = loadConfig(join(listingsDir, "directories.yaml"));
+
 const entry = (id) => cfg.directories.find((d) => d.id === id);
 
 function runCtx(gh, root, extra = {}) {
   const { ctx } = buildContext({ root, listingsDir, settings: cfg.settings });
   const outDir = mkdtempSync(join(tmpdir(), "listings-out-"));
-  return { gh, ctx: { ...ctx, logoUrl: "https://example.com/logo.png", ...(extra.ctx ?? {}) }, settings: { ...cfg.settings, pr_account: "hydradb-listings-bot" }, dryRun: extra.dryRun ?? false, listingsDir, state: { directories: {} }, outDir };
+
+  return { gh, ctx: { ...ctx, logoUrl: "https://example.com/logo.png", ...extra.ctx }, settings: { ...cfg.settings, pr_account: "hydradb-listings-bot" }, dryRun: extra.dryRun ?? false, listingsDir, state: { directories: {} }, outDir };
 }
 
 test("yaml reader handles the config shape", () => {
@@ -50,6 +53,7 @@ e:
   f: true
   g: null
 `);
+
   assert.deepEqual(y, { a: 1, b: "x: y", c: [1, "two", "three"], d: { k: "v", n: 2 }, list: [{ id: "one", flags: ["a", "b"], nested: { repo: "x/y", path: "README.md" }, text: "line1\nline2\n" }, "plain"], e: { f: true, g: null } });
   assert.throws(() => parseYaml("a: *anchor"), /not supported/);
 });
@@ -57,10 +61,13 @@ e:
 test("config: 21 entries covering all 19 checklist rows, valid methods", () => {
   assert.equal(cfg.directories.length, 21);
   const rows = new Set(cfg.directories.map((d) => d.checklist_item));
+
   for (let i = 1; i <= 19; i++) assert.ok(rows.has(i), "checklist row " + i);
   assert.equal(cfg.settings.registry_name, "com.hydradb/mcp");
+
   for (const d of cfg.directories) {
     const tpls = [d.template, d.pr_body, ...Object.values(d.files ?? {})].filter(Boolean);
+
     for (const t of tpls) assert.ok(existsSync(join(listingsDir, t)), d.id + " template " + t);
   }
 });
@@ -109,7 +116,11 @@ test("insert: table alphabetical and section end", () => {
 
 test("GitHub client refuses writes unless writes are allowed", async () => {
   let calls = 0;
-  const gh = new GitHub({ allowWrites: false, fetchImpl: async () => { calls++; return new Response("{}"); } });
+
+  const gh = new GitHub({ allowWrites: false, fetchImpl: async () => { calls++;
+
+ return new Response("{}"); } });
+
   await assert.rejects(() => gh.request("POST", "/repos/x/y/forks", {}), /writes are disabled/);
   await assert.rejects(() => gh.createIssue("x/y", { title: "t" }), /writes are disabled/);
   assert.equal(calls, 0);
@@ -185,6 +196,7 @@ test("CLI args: dry run is the default, --apply opts in", () => {
 test("main dry run over all entries with mocks performs no writes and writes the summary", async () => {
   const root = fakeRoot();
   const out = mkdtempSync(join(tmpdir(), "listings-main-"));
+
   const gh = new MockGitHub({
     repos: { "hydra-db/hydradb-mcp": {}, "docker/mcp-registry": {}, "punkpeye/awesome-mcp-servers": {}, "punkpeye/awesome-remote-mcp-servers": {}, "appcypher/awesome-mcp-servers": {}, "jaw9c/awesome-remote-mcp-servers": {}, "TensorBlock/awesome-mcp-servers": {} },
     files: {
@@ -196,6 +208,7 @@ test("main dry run over all entries with mocks performs no writes and writes the
       "TensorBlock/awesome-mcp-servers:docs/knowledge-management--memory.md": "## 🧠 Knowledge Management & Memory\n- a\n",
     },
   });
+
   const fetchImpl = mockFetch({
     "registry.modelcontextprotocol.io": { status: 404 },
     "api.mcp.github.com": { body: { servers: [] } },
@@ -203,6 +216,7 @@ test("main dry run over all entries with mocks performs no writes and writes the
     "glama.ai/mcp/servers": { body: "<button>Claim</button> HYDRA_DB_API_KEY" },
     "market.lobehub.com": { body: "<td>Version</td><td>1.2.0</td>" },
   });
+
   const code = await main(["--root", root, "--out", out], { gh, fetchImpl });
   assert.equal(code, 0);
   assert.equal(gh.writes.length, 0);

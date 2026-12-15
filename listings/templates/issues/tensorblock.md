@@ -16,7 +16,7 @@ Knowledge Management & Memory
 
 ### Install or connection instructions
 
-`npx -y {{npmPackage}}@latest` with `HYDRADB_API_KEY` and `HYDRADB_DATABASE`; or remote `{{remoteUrl}}` (OAuth sign-in or API key)
+`npx -y {{npmPackage}}@latest` with `HYDRADB_API_KEY` (`HYDRADB_DATABASE` is optional); or remote `{{remoteUrl}}` (OAuth sign-in or API key)
 
 ### Transport
 

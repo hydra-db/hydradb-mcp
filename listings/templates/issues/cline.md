@@ -15,7 +15,7 @@
 
 {{description}}
 
-Local (stdio): `npx -y {{npmPackage}}@latest` with `HYDRADB_API_KEY` and `HYDRADB_DATABASE`.
+Local (stdio): `npx -y {{npmPackage}}@latest` with `HYDRADB_API_KEY` (`HYDRADB_DATABASE` is optional).
 Hosted (streamable HTTP): {{remoteUrl}}, with Sign in with {{title}} (OAuth) or an API key as a Bearer token.
 Docs: {{docsUrl}}
 License: {{license}}

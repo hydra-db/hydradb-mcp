@@ -11,12 +11,12 @@ meta:
     - knowledge-graph
     - remote
 about:
-  title: {{title}}
-  description: "{{description}}"
-  icon: {{logoUrl}}
+  title: {{titleJson}}
+  description: {{descriptionJson}}
+  icon: {{logoUrlJson}}
 remote:
   transport_type: streamable-http
-  url: {{remoteUrl}}
+  url: {{remoteUrlJson}}
 oauth:
   - provider: hydradb
     secret: hydradb.personal_access_token
