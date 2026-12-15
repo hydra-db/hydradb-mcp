@@ -1,0 +1,30 @@
+{
+  "directory": "Cursor Marketplace",
+  "submitUrl": "https://cursor.com/marketplace/publish",
+  "answers": {
+    "Plugin name": "hydradb",
+    "Display name": "{{title}}",
+    "Description": "{{description}}",
+    "Plugin repository": "{{cursorPluginRepo}}",
+    "MCP server URL": "{{remoteUrl}}",
+    "Logo": "{{logoUrl}}"
+  },
+  "pluginFiles": {
+    "plugin.json": {
+      "name": "hydradb",
+      "displayName": "{{title}}",
+      "version": "{{version}}",
+      "description": "{{description}}",
+      "author": { "name": "{{title}}", "url": "{{siteUrl}}" },
+      "homepage": "{{docsUrl}}",
+      "repository": "{{repoUrl}}",
+      "license": "{{license}}"
+    },
+    "mcp.json": { "mcpServers": { "hydradb": { "url": "{{remoteUrl}}" } } }
+  },
+  "checklist": [
+    "Publish the plugin files above in a public plugin repo ({{cursorPluginRepo}}).",
+    "Sign in at https://cursor.com/marketplace/publish and submit the repo URL.",
+    "Cursor reviews submissions by hand."
+  ]
+}

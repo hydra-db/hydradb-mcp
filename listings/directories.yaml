@@ -1,0 +1,365 @@
+# HydraDB MCP listing targets.
+#
+# Adding a directory = adding one entry here plus its template file(s) under
+# listings/templates/. The runner (listings/sync.mjs) reads this file.
+#
+# Fields per entry:
+#   id                 unique slug
+#   name               display name
+#   checklist_item     row number in the handoff CHECKLIST.md (1-19)
+#   method             registry-sync | github-pr | github-issue | cli | api | form | manual
+#   automation         full | partial | none   (see AUTOMATION.md)
+#   target             repo / URL the method acts on
+#   template           template file(s), relative to listings/
+#   version_update     true if the listing shows a version and must be updated on each release
+#   cadence            on-release | once | verify-weekly
+#   secrets            secrets/variables the method needs for a real run
+#   requires           placeholders that must be filled before the entry can be submitted
+
+settings:
+  # The ONE place the registry namespace is set. PR #184 uses com.hydradb/mcp;
+  # PR #169 uses io.github.hydra-db/hydradb-memory. Change it here if #169 wins.
+  registry_name: com.hydradb/mcp
+  registry_url: https://registry.modelcontextprotocol.io
+  github_registry_url: https://api.mcp.github.com
+  source_repo: hydra-db/hydradb-mcp
+  npm_package: "@hydradb/mcp"
+  # Account that owns the forks and opens PRs/issues. Empty = the account behind LISTINGS_GITHUB_TOKEN.
+  pr_account: ""
+  branch_prefix: hydradb-mcp-
+  summary_issue_title: "MCP directory listings: status and manual steps"
+  state_branch: listings-state
+  out_dir: listings-out
+
+  # Values for template placeholders. <PLACEHOLDER> values are not filled yet;
+  # entries that need them are reported as "blocked" instead of submitted.
+  vars:
+    title: HydraDB
+    description: "HydraDB agentic memory: store, recall and search memories and knowledge with graph context."
+    siteUrl: https://hydradb.com
+    docsUrl: https://docs.hydradb.com/plugins/mcp
+    remoteUrl: https://mcp.hydradb.com
+    privacyUrl: https://hydradb.com/privacy-policy
+    termsUrl: https://hydradb.com/terms-of-service
+    license: Apache-2.0
+    logoUrl: "<LOGO_URL>"
+    supportEmail: "<SUPPORT_EMAIL>"
+    reviewContactName: "<REVIEW_CONTACT_NAME>"
+    reviewContactEmail: "<REVIEW_CONTACT_EMAIL>"
+    glamaConnectorNs: "<GLAMA_CONNECTOR_NS>"
+    glamaConnectorBacklinkUrl: "<URL_OF_HYDRADB_PAGE_LINKING_TO_GLAMA_CONNECTOR>"
+    cursorPluginRepo: "<CURSOR_PLUGIN_REPO>"
+    # Set to true only after a person has installed the server in Cline from the README.
+    clineInstallTested: "false"
+    clineStableConfirmed: "false"
+
+directories:
+  - id: official-registry
+    name: Official MCP Registry
+    checklist_item: 1
+    method: registry-sync
+    automation: full
+    target: https://registry.modelcontextprotocol.io/v0/servers/{registryName}
+    check: official-registry
+    version_update: true
+    cadence: on-release
+    secrets: []
+    notes: "Publishing is done by the registry publish workflow (PR #169 pattern), not by this runner. This entry only verifies that the listed version matches package.json."
+
+  - id: glama-connector
+    name: Glama connector (hosted endpoint)
+    checklist_item: 2
+    method: registry-sync
+    automation: partial
+    target: https://glama.ai/mcp/connectors
+    check: glama-connector
+    version_update: false
+    cadence: verify-weekly
+    secrets: []
+    notes: "Glama imports Streamable HTTP endpoints from the Official Registry hourly. Claiming the connector and setting a test profile is a one-time human step."
+
+  - id: glama-server
+    name: Glama server listing (claim + fix stale schema)
+    checklist_item: 3
+    method: manual
+    automation: partial
+    target: https://glama.ai/mcp/servers/hydra-db/hydradb-mcp
+    check: glama-server
+    template: templates/manual/glama-claim.md
+    version_update: false
+    cadence: verify-weekly
+    secrets: []
+    notes: "Glama re-crawls the GitHub repo. Claiming needs a hydra-db org member; no public API."
+
+  - id: github-mcp-registry
+    name: GitHub MCP Registry / VS Code MCP gallery
+    checklist_item: 4
+    method: registry-sync
+    automation: partial
+    target: https://api.mcp.github.com/v0.1/servers?search=hydradb
+    check: github-registry
+    template: templates/issues/github-onboarding.md
+    onboarding_discussion: { repo: github/github-mcp-server, number: 1257 }
+    version_update: true
+    cadence: on-release
+    secrets: [LISTINGS_GITHUB_TOKEN]
+    notes: "GitHub curates new servers by hand after an onboarding request comment in discussion #1257. After onboarding, versions sync from the Official Registry."
+
+  - id: pulsemcp
+    name: PulseMCP
+    checklist_item: 5
+    method: registry-sync
+    automation: full
+    target: https://www.pulsemcp.com/servers?q=hydradb
+    check: pulsemcp
+    version_update: true
+    cadence: verify-weekly
+    secrets: []
+    notes: "Submissions paused since 3 Sep 2026; PulseMCP says it will pick up Official Registry entries."
+
+  - id: docker-mcp-catalog
+    name: Docker MCP Catalog
+    checklist_item: 6
+    method: github-pr
+    automation: partial
+    target: { repo: docker/mcp-registry, path: servers/hydradb }
+    template: templates/docker/
+    files:
+      server.yaml: templates/docker/server.yaml
+      tools.json: templates/docker/tools.json
+      readme.md: templates/docker/readme.md
+    pr_body: templates/docker/pr-body.md
+    pr_title: "Add HydraDB remote MCP server"
+    listed_marker: servers/hydradb/server.yaml
+    version_update: false
+    cadence: once
+    secrets: [LISTINGS_GITHUB_TOKEN]
+    requires: [logoUrl]
+    notes: "Docker team reviews every PR; test credentials go through a Google Form if asked."
+
+  - id: claude-connectors
+    name: Claude Connectors Directory
+    checklist_item: 7
+    method: form
+    automation: none
+    target: https://claude.ai/directory/manage
+    template: templates/forms/claude-connectors.json
+    version_update: false
+    cadence: once
+    secrets: []
+    requires: [supportEmail, logoUrl]
+    notes: "Signed-in portal on a paid Claude plan; manual review."
+
+  - id: cursor-marketplace
+    name: Cursor Marketplace
+    checklist_item: 8
+    method: form
+    automation: none
+    target: https://cursor.com/marketplace/publish
+    template: templates/forms/cursor-marketplace.json
+    version_update: false
+    cadence: once
+    secrets: []
+    requires: [cursorPluginRepo, logoUrl]
+    notes: "Signed-in portal that takes a plugin repo; manual review."
+
+  - id: antigravity
+    name: Google Antigravity Marketplace
+    checklist_item: 9
+    method: form
+    automation: none
+    target: https://forms.gle/2EX5RFYPoJe1UgxR9
+    template: templates/forms/antigravity.json
+    version_update: false
+    cadence: once
+    secrets: []
+    requires: [reviewContactName, reviewContactEmail, logoUrl]
+    notes: "Partner intake Google Form behind Google sign-in."
+
+  - id: lobehub
+    name: LobeHub MCP Marketplace
+    checklist_item: 10
+    method: cli
+    automation: partial
+    target: https://market.lobehub.com/s/plugins/hydra-db-hydradb-mcp
+    identifier: hydra-db-hydradb-mcp
+    template: templates/lobehub/lhm.plugin.json
+    version_update: true
+    cadence: on-release
+    secrets: [LOBEHUB_USER_CREDENTIALS]
+    notes: "lhm login and lhm github connect are browser flows done once by a person; the saved credentials file is then a secret. Updates run with @lobehub/market-cli."
+
+  - id: awesome-punkpeye
+    name: punkpeye/awesome-mcp-servers
+    checklist_item: 11
+    method: github-pr
+    automation: partial
+    target: { repo: punkpeye/awesome-mcp-servers, path: README.md }
+    template: templates/awesome/punkpeye-mcp-servers.md
+    pr_body: templates/awesome/punkpeye-mcp-servers-pr.md
+    pr_title: "Add hydra-db/hydradb-mcp to Knowledge & Memory"
+    insert:
+      mode: list-alpha
+      section: '### 🧠 <a name="knowledge--memory"></a>Knowledge & Memory'
+      key: hydra-db/hydradb-mcp
+    listed_marker: "[hydra-db/hydradb-mcp](https://github.com/hydra-db/hydradb-mcp)"
+    version_update: false
+    cadence: once
+    secrets: [LISTINGS_GITHUB_TOKEN]
+    notes: "Requires a Glama backlink in the repo README; the runner checks for it and blocks until it exists."
+
+  - id: awesome-punkpeye-remote
+    name: punkpeye/awesome-remote-mcp-servers
+    checklist_item: 12
+    method: github-pr
+    automation: partial
+    target: { repo: punkpeye/awesome-remote-mcp-servers, path: README.md }
+    template: templates/awesome/punkpeye-remote.md
+    pr_body: templates/awesome/punkpeye-remote-pr.md
+    pr_title: "Add HydraDB to Knowledge & Memory"
+    insert:
+      mode: list-alpha-multiline
+      section: '### 🧠 <a name="knowledge--memory"></a>Knowledge & Memory'
+      key: HydraDB
+    listed_marker: "[HydraDB](https://docs.hydradb.com/plugins/mcp)"
+    version_update: false
+    cadence: once
+    secrets: [LISTINGS_GITHUB_TOKEN]
+    requires: [glamaConnectorNs, glamaConnectorBacklinkUrl]
+    notes: "Needs the Glama connector badge and a hydradb.com page linking to it."
+
+  - id: cline-marketplace
+    name: Cline MCP Marketplace
+    checklist_item: 13
+    method: github-issue
+    automation: partial
+    target: { repo: cline/mcp-marketplace }
+    template: templates/issues/cline.md
+    issue_title: "[Server Submission]: HydraDB"
+    labels: []
+    listed_marker: hydra-db/hydradb-mcp
+    version_update: false
+    cadence: once
+    secrets: [LISTINGS_GITHUB_TOKEN]
+    requires: [logoUrl]
+    notes: "Cline reviews submissions by hand. The two testing checkboxes must be ticked by a person (clineInstallTested / clineStableConfirmed)."
+
+  - id: mcpservers-org
+    name: mcpservers.org (also wong2/awesome-mcp-servers)
+    checklist_item: 14
+    method: form
+    automation: none
+    target: https://mcpservers.org/submit
+    template: templates/forms/mcpservers-org.json
+    version_update: false
+    cadence: once
+    secrets: []
+    requires: [supportEmail]
+    notes: "Web form with manual review (free: up to 2 weeks). No public API."
+
+  - id: mcp-so
+    name: mcp.so
+    checklist_item: 15
+    method: form
+    automation: none
+    target: https://mcp.so/submit
+    template: templates/forms/mcp-so.json
+    version_update: false
+    cadence: once
+    secrets: []
+    notes: "Web form behind sign-in; no public API."
+
+  - id: cursor-directory
+    name: cursor.directory
+    checklist_item: 16
+    method: form
+    automation: none
+    target: https://cursor.directory/mcp/submit
+    template: templates/forms/cursor-directory.json
+    version_update: false
+    cadence: once
+    secrets: []
+    requires: [logoUrl]
+    notes: "Web form, sign-in likely; no public API."
+
+  - id: openai-plugins
+    name: OpenAI plugin directory
+    checklist_item: 17
+    method: form
+    automation: none
+    target: https://developers.openai.com/plugins/deploy/submission
+    template: templates/forms/openai-plugins.json
+    version_update: false
+    cadence: once
+    secrets: []
+    requires: [supportEmail, logoUrl]
+    notes: "Verified OpenAI org, domain verification, demo video, test cases."
+
+  - id: awesome-appcypher
+    name: appcypher/awesome-mcp-servers
+    checklist_item: 18
+    method: github-pr
+    automation: none
+    target: { repo: appcypher/awesome-mcp-servers, path: README.md }
+    template: templates/awesome/appcypher.md
+    pr_body: templates/awesome/appcypher-pr.md
+    pr_title: "Add HydraDB MCP server"
+    insert:
+      mode: section-end
+      section: '## 🗄️ <a name="databases"></a>Databases'
+    listed_marker: "https://github.com/hydra-db/hydradb-mcp"
+    version_update: false
+    cadence: once
+    secrets: [LISTINGS_GITHUB_TOKEN]
+    requires: [logoUrl]
+    notes: "Archived (read-only) as of 14 Dec 2026, so no PR can be opened. The runner reports it as unavailable."
+
+  - id: awesome-jaw9c
+    name: jaw9c/awesome-remote-mcp-servers
+    checklist_item: 18
+    method: github-pr
+    automation: partial
+    target: { repo: jaw9c/awesome-remote-mcp-servers, path: README.md }
+    template: templates/awesome/jaw9c.md
+    pr_body: templates/awesome/jaw9c-pr.md
+    pr_title: "Add HydraDB remote MCP server"
+    insert:
+      mode: table-alpha
+      key: HydraDB
+    listed_marker: "| HydraDB |"
+    version_update: false
+    cadence: once
+    secrets: [LISTINGS_GITHUB_TOKEN]
+
+  - id: awesome-tensorblock
+    name: TensorBlock/awesome-mcp-servers
+    checklist_item: 18
+    method: github-pr
+    automation: partial
+    target: { repo: TensorBlock/awesome-mcp-servers, path: docs/knowledge-management--memory.md }
+    template: templates/awesome/tensorblock.md
+    pr_body: templates/awesome/tensorblock-pr.md
+    pr_title: "Add hydra-db/hydradb-mcp to Knowledge Management & Memory"
+    insert:
+      mode: section-end
+      section: "## 🧠 Knowledge Management & Memory"
+    listed_marker: "hydra-db/hydradb-mcp"
+    version_update: false
+    cadence: once
+    secrets: [LISTINGS_GITHUB_TOKEN]
+    alternative_issue:
+      template: templates/issues/tensorblock.md
+      issue_title: "Add MCP server: hydra-db/hydradb-mcp"
+
+  - id: smithery
+    name: Smithery
+    checklist_item: 19
+    method: manual
+    automation: none
+    target: https://www.smithery.ai/
+    check: smithery
+    template: templates/manual/smithery.md
+    version_update: false
+    cadence: verify-weekly
+    secrets: []
+    notes: "No self-publish route since 31 Oct 2026."

@@ -1,0 +1,148 @@
+name: Sync MCP listings
+
+# Keeps HydraDB's MCP directory listings in step with each release.
+#
+# Runs after "Publish to MCP Registry" (the registry publish workflow from
+# PR #169, or its com.hydradb equivalent) succeeds on main. Until that workflow
+# exists on main, it falls back to running after "Publish to npm" succeeds on a
+# push to main. A weekly schedule re-checks the listings without submitting.
+#
+# Safety: real submissions happen only when the repository variable
+# LISTINGS_APPLY is "true". Otherwise every run is a dry run that plans and
+# reports. Scheduled runs are always read-only verification.
+#
+# The registry namespace is one value: settings.registry_name in
+# listings/directories.yaml (override with the LISTINGS_REGISTRY_NAME variable).
+
+on:
+  workflow_run:
+    workflows: ["Publish to MCP Registry", "Publish to npm"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "Submit for real (otherwise dry run)"
+        type: boolean
+        default: false
+      only:
+        description: "Comma-separated directory ids (empty = all)"
+        type: string
+        default: ""
+  schedule:
+    - cron: "17 6 * * 1"
+
+permissions: {}
+
+concurrency:
+  group: mcp-listings-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync directory listings
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'schedule' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       (github.event.workflow_run.name == 'Publish to MCP Registry' ||
+        (github.event.workflow_run.name == 'Publish to npm' &&
+         github.event.workflow_run.event == 'push' &&
+         vars.LISTINGS_REGISTRY_WORKFLOW != 'true')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write   # listings-state branch (state.json)
+      issues: write     # summary issue
+    env:
+      LISTINGS_GITHUB_TOKEN: ${{ secrets.LISTINGS_GITHUB_TOKEN }}
+      LOBEHUB_USER_CREDENTIALS: ${{ secrets.LOBEHUB_USER_CREDENTIALS }}
+      LISTINGS_SUPPORT_EMAIL: ${{ vars.LISTINGS_SUPPORT_EMAIL }}
+      LISTINGS_LOGO_URL: ${{ vars.LISTINGS_LOGO_URL }}
+      LISTINGS_REGISTRY_NAME: ${{ vars.LISTINGS_REGISTRY_NAME }}
+      STATE_BRANCH: listings-state
+
+    steps:
+      - name: Checkout the released commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Decide dry run or apply
+        id: mode
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_APPLY: ${{ inputs.apply }}
+          VAR_APPLY: ${{ vars.LISTINGS_APPLY }}
+        run: |
+          set -euo pipefail
+          mode="--dry-run"
+          if [ "$EVENT" = "workflow_dispatch" ] && [ "$INPUT_APPLY" = "true" ]; then mode="--apply"; fi
+          if [ "$EVENT" = "workflow_run" ] && [ "$VAR_APPLY" = "true" ]; then mode="--apply"; fi
+          if [ "$EVENT" = "schedule" ]; then mode="--verify"; fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "Mode: $mode"
+
+      - name: Restore state from the listings-state branch
+        run: |
+          set -euo pipefail
+          mkdir -p listings-out
+          if git fetch --depth 1 origin "$STATE_BRANCH" 2>/dev/null; then
+            git show "FETCH_HEAD:state.json" > listings-out/state.json || echo '{"version":1,"directories":{}}' > listings-out/state.json
+          else
+            echo '{"version":1,"directories":{}}' > listings-out/state.json
+          fi
+
+      - name: Restore LobeHub credentials
+        if: steps.mode.outputs.mode == '--apply' && env.LOBEHUB_USER_CREDENTIALS != ''
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.lobehub-market"
+          printf '%s' "$LOBEHUB_USER_CREDENTIALS" > "$HOME/.lobehub-market/user-credentials.json"
+          chmod 600 "$HOME/.lobehub-market/user-credentials.json"
+
+      - name: Run the listing sync
+        env:
+          MODE: ${{ steps.mode.outputs.mode }}
+          ONLY: ${{ inputs.only }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          args=("$MODE" "--state" "listings-out/state.json" "--out" "listings-out")
+          if [ -n "${ONLY:-}" ]; then args+=("--only" "$ONLY"); fi
+          if [ "$MODE" = "--apply" ]; then args+=("--summary-issue"); fi
+          node listings/sync.mjs "${args[@]}"
+
+      - name: Save state to the listings-state branch
+        if: steps.mode.outputs.mode == '--apply'
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          cp listings-out/state.json "$tmp/state.json"
+          cd "$tmp"
+          git init -q
+          git checkout -q -b "$STATE_BRANCH"
+          git add state.json
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Update MCP listings state" || exit 0
+          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push -q --force origin "$STATE_BRANCH"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Job summary
+        if: always()
+        run: cat listings-out/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Upload planned submissions
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mcp-listings-plan
+          path: listings-out/
+          if-no-files-found: ignore

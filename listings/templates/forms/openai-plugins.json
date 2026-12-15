@@ -1,0 +1,16 @@
+{
+  "directory": "OpenAI plugin directory",
+  "submitUrl": "https://developers.openai.com/plugins/deploy/submission",
+  "answers": {
+    "Name": "{{title}}",
+    "Description": "{{description}}",
+    "MCP server URL": "{{remoteUrl}}",
+    "Support": "{{supportEmail}}",
+    "Logo": "{{logoUrl}}"
+  },
+  "checklist": [
+    "Needs a verified OpenAI organization; submitter must be an org owner or have Apps Management Write.",
+    "Prepare plugin ZIP, domain verification for hydradb.com, test cases, demo video and reviewer access.",
+    "Submit through the OpenAI portal."
+  ]
+}

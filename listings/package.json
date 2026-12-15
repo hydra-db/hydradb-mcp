@@ -1,0 +1,10 @@
+{
+  "name": "hydradb-mcp-listings",
+  "private": true,
+  "type": "module",
+  "description": "Directory listing automation for the HydraDB MCP server. No dependencies; needs Node 18+.",
+  "scripts": {
+    "dry-run": "node sync.mjs",
+    "test": "node --test test/*.test.mjs"
+  }
+}

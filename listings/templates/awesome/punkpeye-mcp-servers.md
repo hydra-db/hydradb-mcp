@@ -1,0 +1,1 @@
+- [{{repoSlug}}]({{repoUrl}}) [![{{repoSlug}} MCP server](https://glama.ai/mcp/servers/{{repoSlug}}/badges/score.svg)](https://glama.ai/mcp/servers/{{repoSlug}}) 🎖️ 📇 ☁️ 🍎 🪟 🐧 - {{description}} `npx -y {{npmPackage}}@latest` or hosted at {{remoteUrl}}

@@ -1,0 +1,1 @@
+- <img src="{{logoUrl}}" height="14"/> [{{title}}]({{repoUrl}})<sup><sup>⭐</sup></sup> - {{description}}
