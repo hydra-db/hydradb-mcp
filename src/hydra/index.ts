@@ -86,7 +86,7 @@ export type {
 	GraphRow,
 } from "./graph.js";
 
-export { HydraWrapperError, responseError, scrub, translateError } from "./errors.js";
+export { billingRefusal, HydraWrapperError, RefusalEnvelope, responseError, scrub, translateError } from "./errors.js";
 
 export {
 	assertCollectionAllowed,
