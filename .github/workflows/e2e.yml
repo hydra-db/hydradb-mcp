@@ -65,7 +65,7 @@ jobs:
             echo "- Live e2e wrote no results file; see the job log." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always() && steps.gate.outputs.run == 'true'
         with:
           name: mcp-e2e-results
