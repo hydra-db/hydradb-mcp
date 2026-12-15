@@ -348,10 +348,6 @@ function containedChunkIndices(
  */
 export function renderedChunkCount(response: RecallResponse): number {
 	const chunks = response.chunks ?? [];
-	const contained = containedChunkIndices(
-		chunks.map((c) => extractChunkText(c.chunkContent)),
-		chunks.map((c) => c.id == null ? undefined : JSON.stringify([c.collection, c.id])),
-	);
 	// Every chunk is still rendered; only duplicated BODIES are collapsed.
 	return chunks.length;
 }

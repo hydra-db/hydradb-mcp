@@ -24,7 +24,6 @@
 import type { OAuthConfig } from "./oauth.js";
 import { resolveOAuthConfig } from "./oauth.js";
 import {
-	LEGACY_SHARED_COLLECTION,
 	type EnvSource,
 	type GraphConfig,
 	nonNegativeInt,

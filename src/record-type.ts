@@ -70,7 +70,9 @@ export const tableQuerySchema = z.object({
 	}).passthrough().optional(),
 }).passthrough();
 
-export function renderTableQuery(table: z.infer<typeof tableQuerySchema>): string {
+export type TableQuery = z.infer<typeof tableQuerySchema>;
+
+export function renderTableQuery(table: TableQuery): string {
 	const lines = ["Table query", `${table.records.length} result rows.`];
 
 	if (table.extraction_status != null) {
