@@ -123,7 +123,7 @@ interface Failure {
 }
 
 /** One link of an error's cause chain: Node puts `code` on network errors. */
-const errorLink = z.object({ code: z.string().optional(), cause: z.unknown() });
+const errorLink = z.object({ code: z.string().optional(), cause: z.unknown().optional() });
 
 /** The `code` of an error and of each error in its cause chain. */
 function errorCodes(cause: unknown): string[] {

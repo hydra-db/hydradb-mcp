@@ -6638,6 +6638,39 @@ test("every tool refuses an unknown argument and lists the ones it accepts", asy
 	await client.close();
 });
 
+// zod 4: `.int()` accepts only safe integers, so a value above
+// Number.MAX_SAFE_INTEGER is refused before it reaches the API.
+test("an integer input above the safe integer range is refused", async () => {
+	const { hydra, calls } = mockHydra();
+	const client = await connect(hydra);
+
+	const result = await client.callTool({ name: "hydradb_list", arguments: { kind: "all", page: Number.MAX_SAFE_INTEGER + 1 } });
+
+	assert.equal(result.isError, true);
+	assert.match(toolText(result), /at page/);
+	assert.equal(calls.length, 0, "nothing reaches the API");
+
+	await client.close();
+});
+
+// Nested objects still strip unknown keys. zod 4 no longer advertises
+// additionalProperties:false on them, which now matches what the runtime does.
+test("an unknown key inside a turn is dropped, not refused", async () => {
+	const { hydra, calls } = mockHydra();
+	const client = await connect(hydra);
+
+	const result = await client.callTool({
+		name: "hydradb_ingest",
+		arguments: { turns: [{ user: "hi", assistant: "hello", stray_key: 1 }] },
+	});
+
+	assert.notEqual(result.isError, true, toolText(result));
+	assert.equal(calls.length, 1);
+	assert.doesNotMatch(JSON.stringify(calls[0]!.args), /stray_key/);
+
+	await client.close();
+});
+
 test("tools that take acl, and documented aliases, still work under strict input", async () => {
 	const { hydra, calls } = mockHydra();
 	const client = await connect(hydra);

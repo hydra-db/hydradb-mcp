@@ -1951,7 +1951,7 @@ export class DatabasesResource extends Resource {
 		path: string,
 		safety: RetrySafety,
 		opts: RequestOptions | undefined,
-		expected: z.AnyZodObject,
+		expected: z.ZodObject,
 		fn: (sdkOptions: SdkRequestOptions) => Promise<Response>,
 	): Promise<T> {
 		return this.call(path, safety, opts, async (o) => {
@@ -2088,7 +2088,7 @@ const feedbackParamsSchema = z
 		groundTruth: feedbackGroundTruthSchema.optional(),
 		database: z.string().optional(),
 		collection: z.string().optional(),
-		metadata: z.record(z.string()).optional(),
+		metadata: z.record(z.string(), z.string()).optional(),
 	})
 	.superRefine((params, context) => {
 		const sourceIds = params.groundTruth?.source_ids ?? [];
@@ -2144,7 +2144,7 @@ const feedbackRequestBodySchema = z.object({
 	ground_truth: normalizedGroundTruthSchema.optional(),
 	database: z.string().optional(),
 	collection: z.string().optional(),
-	metadata: z.record(z.string()).optional(),
+	metadata: z.record(z.string(), z.string()).optional(),
 });
 
 /**

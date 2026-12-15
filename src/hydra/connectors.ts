@@ -27,7 +27,7 @@ const providerCatalogSchema = z.object({ providers: z.array(providerCatalogEntry
 const providerDetailSchema = z.object({
 	provider: nonEmpty,
 	connectorType: nonEmpty,
-	credentialSchema: z.record(z.unknown()).optional(),
+	credentialSchema: z.record(z.string(), z.unknown()).optional(),
 	filterableFields: z.array(z.unknown()),
 	indexedObjectTypes: z.array(z.string()),
 	searchableFields: z.array(z.unknown()),
@@ -75,7 +75,7 @@ const planCapSchema = z.object({
 
 const connectorListSchema = z.object({
 	connectors: z.array(connectorSchema),
-	health: z.record(z.string()).optional(),
+	health: z.record(z.string(), z.string()).optional(),
 	connectorLimit: z
 		.object({
 			count: z.number().optional(),
@@ -133,7 +133,7 @@ const connectorStatusSchema = z.object({
 
 const discoveredResourceSchema = z.object({
 	id: nonEmpty,
-	metadata: z.record(z.unknown()).optional(),
+	metadata: z.record(z.string(), z.unknown()).optional(),
 	name: z.string(),
 	resourceType: nonEmpty,
 });
@@ -149,7 +149,7 @@ const configuredResourceSchema = z.object({
 	acl: z.array(z.string()).optional(),
 	aclWarning: z.string().optional(),
 	aclWarningAt: z.string().optional(),
-	additionalMetadata: z.record(z.unknown()).optional(),
+	additionalMetadata: z.record(z.string(), z.unknown()).optional(),
 	backfillError: z.string().optional(),
 	backfillErrorAt: z.string().optional(),
 	backfillOldest: z.string().optional(),
@@ -158,8 +158,8 @@ const configuredResourceSchema = z.object({
 	customInstructions: z.string().optional(),
 	databaseOverride: destination,
 	displayName: z.string().optional(),
-	filters: z.record(z.unknown()).optional(),
-	metadata: z.record(z.unknown()).optional(),
+	filters: z.record(z.string(), z.unknown()).optional(),
+	metadata: z.record(z.string(), z.unknown()).optional(),
 	pageAclWarning: z.string().optional(),
 	pageAclWarningAt: z.string().optional(),
 	providerCursor: z.string().optional(),
