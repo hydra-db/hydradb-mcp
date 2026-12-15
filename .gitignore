@@ -4,4 +4,3 @@ ignore/
 *.js.map
 .DS_Store
 .env
-listings-out/

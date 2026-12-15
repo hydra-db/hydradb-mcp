@@ -1,8 +1,0 @@
-{
-  "identifier": "hydra-db-hydradb-mcp",
-  "name": {{titleJson}},
-  "version": {{versionJson}},
-  "description": {{descriptionJson}},
-  "homepage": {{docsUrlJson}},
-  "cloudEndpoint": {{remoteUrlJson}}
-}
