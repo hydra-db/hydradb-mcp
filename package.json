@@ -38,7 +38,7 @@
     "smoke:http": "node scripts/smoke-http.mjs",
     "smoke:npx": "node scripts/smoke-npx.mjs",
     "check-pack": "node scripts/assert-pack-contents.mjs",
-    "lint": "biome lint src tests conformance scripts e2e listings",
+    "lint": "biome lint src tests conformance scripts e2e",
     "lint:anti-slop": "node scripts/lint-anti-slop-changed.mjs",
     "lint:anti-slop:all": "oxlint --config oxlint.config.ts"
   },

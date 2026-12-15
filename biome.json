@@ -7,7 +7,6 @@
 			"**/conformance/**/*.ts",
 			"**/e2e/**/*.ts",
 			"**/scripts/**/*.mjs",
-		"**/listings/**/*.mjs",
 			"!**/dist/**",
 			"!**/node_modules/**",
 			"!**/ignore/**"
