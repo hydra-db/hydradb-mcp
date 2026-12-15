@@ -49,7 +49,7 @@
     "zod": "^3.25.46"
   },
   "devDependencies": {
-    "@biomejs/biome": "^1.9.4",
+    "@biomejs/biome": "^2.6.10",
     "@oxlint/plugins": "1.97.0",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
