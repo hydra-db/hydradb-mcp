@@ -70,7 +70,7 @@ export async function registrySync(entry, run) {
       if (!reg.listed) {
         result.actions.push(`onboarding request waits until ${ctx.registryName} is published to the Official Registry`);
       } else {
-        result.actions.push(`would post the onboarding comment in ${entry.onboarding_discussion.repo} discussion #${entry.onboarding_discussion.number} (needs LISTINGS_POST_ONBOARDING=true)`);
+        result.actions.push(`would post the onboarding comment in ${entry.onboarding_discussion.repo} discussion #${entry.onboarding_discussion.number} (a person posts it)`);
         result.manual = ["Approve posting the GitHub onboarding comment (draft in the output folder)."];
       }
       break;

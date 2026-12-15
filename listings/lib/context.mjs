@@ -1,5 +1,5 @@
 // Builds the template variables from server.json, package.json and settings.vars.
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 export function isPlaceholder(v) {
@@ -12,9 +12,7 @@ export function loadJson(path) {
 
 export function buildContext({ root, listingsDir, settings, registryNameOverride }) {
   const pkg = loadJson(resolve(root, "package.json"));
-  const serverPath = existsSync(resolve(root, "server.json"))
-    ? resolve(root, "server.json")
-    : resolve(listingsDir, "server.reference.json");
+  const serverPath = resolve(root, "server.json");
   const server = loadJson(serverPath);
   const registryName = registryNameOverride || settings.registry_name || server.name;
   const version = pkg.version || server.version;

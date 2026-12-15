@@ -19,7 +19,7 @@ const listingsDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 function fakeRoot(version = "1.11.4", mcpName = "com.hydradb/mcp") {
   const root = mkdtempSync(join(tmpdir(), "listings-root-"));
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: "@hydradb/mcp", version, mcpName, license: "Apache-2.0" }));
-  writeFileSync(join(root, "server.json"), readFileSync(join(listingsDir, "server.reference.json")));
+  writeFileSync(join(root, "server.json"), readFileSync(join(listingsDir, "..", "server.json")));
   return root;
 }
 

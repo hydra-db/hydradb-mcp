@@ -9,6 +9,7 @@
 //
 // Exit code 1 only on unexpected errors; blocked or manual items are reported, not failed.
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseYaml } from "./lib/yaml.mjs";
@@ -65,6 +66,14 @@ export function loadConfig(path) {
     if (!methods.has(d.method)) throw new Error(`${d.id}: unknown method ${d.method}`);
   }
   return cfg;
+}
+
+function gitHead(root) {
+  try {
+    return execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null;
+  } catch {
+    return null;
+  }
 }
 
 export function loadState(path) {
@@ -135,7 +144,9 @@ export async function main(argv, overrides = {}) {
   writeFileSync(resolve(outDir, "summary.md"), summary);
   writeFileSync(resolve(outDir, "results.json"), JSON.stringify({ version: ctx.version, registryName: ctx.registryName, dryRun, warnings, results }, null, 2) + "\n");
   if (!dryRun) {
-    state.lastRun = { version: ctx.version, at: new Date().toISOString() };
+    // lastRun is what listings/gate.sh compares the next release against.
+    const sha = gitHead(root);
+    state.lastRun = { version: ctx.version, ...(sha ? { sha } : {}), at: new Date().toISOString() };
     writeFileSync(statePath, JSON.stringify(state, null, 2) + "\n");
   }
 

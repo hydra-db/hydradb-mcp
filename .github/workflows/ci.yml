@@ -183,3 +183,17 @@ jobs:
             exit 1
           fi
           echo "✅ All commits have DCO sign-off."
+
+  listings:
+    name: listings tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      # Directory listing automation (listings/). No dependencies; plain node --test.
+      - name: Run listings tests
+        run: node --test listings/test/*.test.mjs

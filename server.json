@@ -31,7 +31,7 @@
         {
           "name": "HYDRADB_DATABASE",
           "description": "Your HydraDB database name (tenant scope), from the HydraDB dashboard.",
-          "isRequired": true,
+          "isRequired": false,
           "isSecret": false,
           "format": "string"
         },

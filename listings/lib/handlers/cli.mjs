@@ -1,4 +1,4 @@
-// cli: LobeHub via @lobehub/market-cli (lhm). The current listing is read from
+// cli: LobeHub via @lobehub/market-cli (lhm), pinned to 0.0.51. The current listing is read from
 // the public marketplace page; the update uses credentials saved by a one-time
 // browser login (LOBEHUB_USER_CREDENTIALS, restored to ~/.lobehub-market/).
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
@@ -48,9 +48,9 @@ export async function cli(entry, run_) {
     return result;
   }
   result.actions.push(`LobeHub lists ${current ?? "unknown"}; target ${ctx.version}`);
-  result.actions.push(`would run: npx -y @lobehub/market-cli auth status --output json`);
-  result.actions.push(`would run: npx -y @lobehub/market-cli plugin list --output json (is ${entry.identifier} claimed?)`);
-  result.actions.push(`would run: npx -y @lobehub/market-cli plugin update --dir ${dir}`);
+  result.actions.push(`would run: npx -y @lobehub/market-cli@0.0.51 auth status --output json`);
+  result.actions.push(`would run: npx -y @lobehub/market-cli@0.0.51 plugin list --output json (is ${entry.identifier} claimed?)`);
+  result.actions.push(`would run: npx -y @lobehub/market-cli@0.0.51 plugin update --dir ${dir}`);
   result.status = "would-update";
   if (!process.env.LOBEHUB_USER_CREDENTIALS && !dryRun) {
     result.status = "blocked";
@@ -63,13 +63,13 @@ export async function cli(entry, run_) {
   }
   if (dryRun) return result;
 
-  const auth = await exec("npx", ["-y", "@lobehub/market-cli", "auth", "status", "--output", "json"]);
+  const auth = await exec("npx", ["-y", "@lobehub/market-cli@0.0.51", "auth", "status", "--output", "json"]);
   if (auth.code !== 0) {
     result.status = "blocked";
     result.actions.push(`blocked: lhm auth status failed: ${(auth.stderr || auth.stdout).slice(0, 200)}`);
     return result;
   }
-  const upd = await exec("npx", ["-y", "@lobehub/market-cli", "plugin", "update", "--dir", dir]);
+  const upd = await exec("npx", ["-y", "@lobehub/market-cli@0.0.51", "plugin", "update", "--dir", dir]);
   if (upd.code !== 0) {
     result.status = "error";
     result.actions.push(`lhm plugin update failed: ${(upd.stderr || upd.stdout).slice(0, 300)}`);
