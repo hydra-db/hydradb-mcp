@@ -20,7 +20,7 @@ import type { HydraDB as SDK } from "@hydradb/sdk";
 import { z } from "zod";
 
 import type { JsonValue } from "../adapters.js";
-import { type IngestRecordType, serializeRecordType } from "../record-type.js";
+import { type IngestRecordType, serializeRecordType, type TableQuery, tableQuerySchema } from "../record-type.js";
 import { ConnectorsResource } from "./connectors.js";
 import { unwrap } from "./envelope.js";
 import { HydraWrapperError, scrub, translateError, UNCONFIRMED_WRITE, unexpectedShape } from "./errors.js";
@@ -111,6 +111,30 @@ function validateQueryResponse(response: unknown): void {
 			message: "Invalid successful query response: expected a chunks array with nonempty source IDs and no failure flag.",
 		} } });
 	}
+}
+
+/**
+ * A query's successful table answer in the API's wire shape, or undefined.
+ *
+ * The SDK parses `tabular_data` into camelCase (`answerType`,
+ * `citations.rows[].sourceId`). The table renderer and the tool's structured
+ * output use the API's snake_case names, so the SDK's own serializer turns the
+ * parsed value back. Keys the SDK does not model pass through unchanged.
+ */
+export function tableAnswer(result: SDK.SearchV2RetrievalResult): TableQuery | undefined {
+	// A result that still has the wire key is already in wire shape.
+	const wire = "tabular_data" in result
+		? result.tabular_data
+		: result.tabularData == null
+			? undefined
+			: serialization.SearchTabularData.jsonOrThrow(result.tabularData, {
+				unrecognizedObjectKeys: "passthrough",
+				skipValidation: true,
+			});
+
+	const parsed = tableQuerySchema.safeParse(wire);
+
+	return parsed.success ? parsed.data : undefined;
 }
 
 /** What `sdk.context.list` resolves to: the response envelope. */
@@ -369,7 +393,6 @@ export interface QueryParams {
 	temporalReasoning?: boolean;
 	/**
 	 * Return the SQL statement behind a table answer in `tabular_data.sql`.
-	 * Sent by `queryClient`: the pinned SDK has no field for it.
 	 */
 	includeTableSql?: boolean;
 	/** Maximum table rows in `tabular_data.records`, 1 to 100 (API default 100). */
@@ -649,7 +672,7 @@ export function hasEntries(filter: MetadataFilter | undefined): boolean {
 
 export interface InspectParams {
 	id: string;
-	mode?: string;
+	mode?: SDK.InspectContextRequestMode;
 	expirySeconds?: number;
 	/**
 	 * Principals to answer as (PRO-1684 document ACLs): an email, a
@@ -1022,7 +1045,6 @@ abstract class Resource {
 export class ContextResource extends Resource {
 	// The base constructor is `protected`, so this one is what makes the class
 	// instantiable from outside the file. Removing it fails with TS2674.
-	// biome-ignore lint/complexity/noUselessConstructor: widens visibility
 	constructor(
 		sdk: HydraDBClient,
 		database: string,
@@ -1114,48 +1136,9 @@ export class ContextResource extends Resource {
 			queryForcefulRelations: params.queryForcefulRelations,
 			temporalReasoning: params.temporalReasoning,
 			responseFormat: params.responseFormat,
+			includeTableSql: params.includeTableSql,
+			tableLimit: params.tableLimit,
 		};
-	}
-
-	/**
-	 * The SDK client that sends one `/query` call.
-	 *
-	 * The pinned SDK (2.1.8) has no `include_table_sql` or `table_limit` field,
-	 * and its serializer drops keys it does not know. When a call sets either,
-	 * this client adds them to the JSON body after the SDK has serialized it,
-	 * so the SDK still parses the response and the shared retry and
-	 * cancellation policy still applies. Remove this once a released SDK
-	 * serializes both fields itself.
-	 */
-	private queryClient(params: QueryParams): HydraDBClient {
-		if (params.includeTableSql == null && params.tableLimit == null) return this.sdk;
-
-		if (!this.raw) throw new Error("include_table_sql and table_limit need an HTTP transport.");
-		const raw = this.raw;
-
-		const send = tracedFetch(raw.fetchFn);
-
-		const fetchFn: typeof fetch = (input, init) => {
-			const body = z.record(z.string(), z.unknown()).parse(JSON.parse(String(init?.body)));
-
-			if (params.includeTableSql != null) body.include_table_sql = params.includeTableSql;
-
-			if (params.tableLimit != null) body.table_limit = params.tableLimit;
-
-			return send(input, { ...init, body: JSON.stringify(body) });
-		};
-
-		return new HydraDBClient({
-			token: raw.token,
-			baseUrl: raw.baseUrl,
-			fetch: fetchFn,
-			headers: raw.headers,
-			// Same settings as the connection's own client: one attempt, a timer
-			// past the deadline the retry loop enforces, logs to stderr.
-			timeoutInSeconds: raw.timeoutMs / 1000 + 5,
-			maxRetries: 0,
-			logging: { logger: STDERR_LOGGER },
-		});
 	}
 
 	/**
@@ -1169,10 +1152,9 @@ export class ContextResource extends Resource {
 		opts?: RequestOptions,
 	): Promise<SDK.SearchV2RetrievalResult> {
 		const request = this.queryRequest(params);
-		const client = this.queryClient(params);
 
 		return this.call("/query", "idempotent", opts, async (o) => {
-			const response = await client.query(request, o);
+			const response = await this.sdk.query(request, o);
 			validateQueryResponse(response);
 			return response;
 		});
@@ -1187,10 +1169,9 @@ export class ContextResource extends Resource {
 		opts?: RequestOptions,
 	): Promise<string> {
 		const request: SDK.SearchQueryRequest = { ...this.queryRequest(params), responseFormat: "markdown" };
-		const client = this.queryClient(params);
 
 		return this.call("/query", "idempotent", opts, async (o) => {
-			const response = await client.query(request, o);
+			const response = await this.sdk.query(request, o);
 
 			// The SDK types `data` as the result object and passes the string
 			// through unparsed. Anything else is not a successful Markdown answer.
@@ -1818,7 +1799,6 @@ const reportsAddedFields = reportsDatabase.extend({ addedFields: z.array(z.strin
 export class DatabasesResource extends Resource {
 	// The base constructor is `protected`, so this one is what makes the class
 	// instantiable from outside the file. Removing it fails with TS2674.
-	// biome-ignore lint/complexity/noUselessConstructor: widens visibility
 	constructor(
 		sdk: HydraDBClient,
 		database: string,
@@ -2177,7 +2157,6 @@ const feedbackRequestBodySchema = z.object({
 export class FeedbackResource extends Resource {
 	// The base constructor is `protected`, so this one is what makes the class
 	// instantiable from outside the file. Removing it fails with TS2674.
-	// biome-ignore lint/complexity/noUselessConstructor: widens visibility
 	constructor(
 		sdk: HydraDBClient,
 		database: string,

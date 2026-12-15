@@ -287,6 +287,33 @@ test("include_table_sql and table_limit reach /query and the SQL is shown", asyn
 	assert.ok(text.includes(`SQL executed:\n\`\`\`sql\n${sql}\n\`\`\``), text);
 });
 
+// The SDK parses tabular_data into camelCase. The tool output keeps the wire
+// names, and an exact answer still cites the row each record came from.
+test("an exact table answer keeps wire keys and cites its source rows", async (t) => {
+	const table = {
+		status: "ok",
+		answer_type: "exact",
+		records: [{ total: 10 }, { total: 20 }],
+		citations: { rows: [{ source_id: "src-1", row: 3, chunk_id: "c-1" }, { source_id: "src-1", row: 7 }] },
+		extraction_status: "partial",
+	};
+
+	captureQueries(t, { chunks: [], tabular_data: table });
+	const client = await connect();
+
+	const result = await client.callTool({
+		name: "hydradb_query",
+		arguments: { query: "totals", collection: "statements", structured: true },
+	});
+
+	assert.equal(result.isError, undefined, JSON.stringify(result.content));
+	assert.deepEqual(result.structuredContent?.tabular_data, table);
+	const text = firstText(result);
+	assert.ok(text.includes(`{"total":10} [source src-1, row 3]`), text);
+	assert.ok(text.includes(`{"total":20} [source src-1, row 7]`), text);
+	assert.ok(text.includes("Table import was partial."), text);
+});
+
 test("a query without the table options sends neither field", async (t) => {
 	const bodies = captureQueries(t, { chunks: [], tabular_data: { status: "ok", records: [{ n: 1 }] } });
 	const client = await connect();
@@ -458,7 +485,7 @@ test("the tool description states the size limits", async () => {
 	const { tools } = await client.listTools();
 	const tool = tools.find((candidate) => candidate.name === "hydradb_ingest");
 	// SAFETY: hydradb_ingest's input schema declares `file` as an object property.
-	const file = (tool?.inputSchema.properties as Record<string, { description?: string }>).file;
+	const file = (tool?.inputSchema.properties as Record<string, { description?: string }> | undefined)?.file;
 
 	assert.match(tool?.description ?? "", /`file`.*base64 up to 8 MB.*local path up to 50 MB/);
 	assert.match(file?.description ?? "", /AT MOST 8 MB per file/);

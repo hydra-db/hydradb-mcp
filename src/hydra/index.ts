@@ -14,6 +14,7 @@ export {
 	DEFAULT_TIMEOUT_SECONDS,
 	DEFAULT_MAX_RETRIES,
 	hasEntries,
+	tableAnswer,
 } from "./client.js";
 
 export type {

@@ -2400,7 +2400,7 @@ test("hydradb_ingest still defaults to memory", async () => {
 // The wrapper rejects memory-only params on the knowledge branch; the server
 // must not send them itself, or every knowledge write would fail.
 test("hydradb_ingest omits memory-only fields when writing knowledge", async () => {
-	const { hydra, calls } = mockHydra();
+	const { hydra } = mockHydra();
 	const client = await connect(hydra);
 
 	const result = await client.callTool({
@@ -4173,7 +4173,7 @@ test("a title saved with .md is found by that same title", async () => {
 
 	// The server takes the title from the uploaded file's name.
 	// SAFETY: a knowledge ingest always carries its text as one `documents` entry.
-	const [upload] = calls.find((c) => c.method === "ingest")?.args.documents as { filename: string }[];
+	const [upload] = (calls.find((c) => c.method === "ingest")?.args.documents ?? []) as { filename: string }[];
 	const storedTitle = upload?.filename;
 
 	// SAFETY: the query tool always sends titles as a string array.
@@ -5072,7 +5072,8 @@ test("hydradb_subgraph lists members by depth with ids the other tools accept", 
 	assert.equal(structured?.truncated, false);
 	// structuredContent is ordered the same way the prose is: a client rendering
 	// the members must not see a different order from the reader.
-	assert.deepEqual((structured?.members as { id: string }[]).map((m) => m.id), ["thread-root", "reply-2"]);
+	// SAFETY: the subgraph tool's structured output lists members as objects with an id.
+	assert.deepEqual((structured?.members as { id: string }[] | undefined)?.map((m) => m.id), ["thread-root", "reply-2"]);
 	// The edges come through, so a client can rebuild the graph rather than
 	// only the member list; the structural links stay a count plus their flag.
 	assert.deepEqual(structured?.relations, [
