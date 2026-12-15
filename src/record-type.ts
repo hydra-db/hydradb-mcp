@@ -15,7 +15,7 @@ export const recordTypeSchema = z.union([
 		name: z.string().trim().min(1),
 		description: z.string().max(500).optional(),
 		fields: z.union([
-			z.record(z.union([z.string().trim().min(1), fieldOptions])),
+			z.record(z.string(), z.union([z.string().trim().min(1), fieldOptions])),
 			z.array(fieldOptions.extend({ name: z.string().trim().min(1) })).min(1).max(64),
 		]),
 	}).strict(),
@@ -54,7 +54,7 @@ export interface TableInspectionReports {
 export const tableQuerySchema = z.object({
 	status: z.literal("ok"),
 	answer_type: z.enum(["exact", "computed"]).optional(),
-	records: z.array(z.record(jsonValue)),
+	records: z.array(z.record(z.string(), jsonValue)),
 	truncated: z.boolean().optional(),
 	/** Present only when the query set `include_table_sql`. */
 	sql: z.string().optional(),

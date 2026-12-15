@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- zod is now 4. Tool inputs accept the same arguments as before, with two
+  small differences. Integer inputs above `Number.MAX_SAFE_INTEGER` are
+  refused. Validation messages use zod 4 wording, for example
+  `Invalid input: expected number, received string` instead of
+  `Expected number, received string`. In tools/list, nested objects no longer
+  show `additionalProperties: false`: they never refused unknown keys, they
+  dropped them, and they still do. Top-level tool inputs and `items` entries
+  still refuse unknown keys.
+
 ### Fixed
 
 - The stdio server starts with only `HYDRADB_API_KEY`. Before, it exited when

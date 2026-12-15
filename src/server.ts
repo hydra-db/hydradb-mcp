@@ -90,9 +90,9 @@ const INGEST_ACL_HINT =
  * So the schemas are strict, and this map names the key, lists what the tool
  * does take, and, for `acl` on an ingest, says how to set access instead.
  */
-function unknownArgumentsErrorMap(tool: string, label: string, accepted: readonly string[]): z.ZodErrorMap {
-	return (issue, ctx) => {
-		if (issue.code !== z.ZodIssueCode.unrecognized_keys) return { message: ctx.defaultError };
+function unknownArgumentsErrorMap(tool: string, label: string, accepted: readonly string[]): z.core.$ZodErrorMap {
+	return (issue) => {
+		if (issue.code !== "unrecognized_keys") return undefined;
 
 		const parts = [
 			`Unknown argument(s) ${label}: ${issue.keys.join(", ")}. Nothing was done.`,
@@ -114,7 +114,7 @@ function strictToolInput(tool: string, schema: ToolInputFields | z.ZodType): z.Z
 
 	const fields: ToolInputFields = schema instanceof z.ZodObject ? schema.shape : schema;
 
-	return z.object(fields, { errorMap: unknownArgumentsErrorMap(tool, `for ${tool}`, Object.keys(fields)) }).strict();
+	return z.strictObject(fields, { error: unknownArgumentsErrorMap(tool, `for ${tool}`, Object.keys(fields)) });
 }
 
 /**
@@ -644,7 +644,7 @@ function boundJson(value: JsonValue, budget: FieldBudget): JsonValue {
 	// Shallow on purpose: `value` was checked as JSON where it came in, so its
 	// members are JSON already. Re-checking `jsonValue` here would walk the whole
 	// subtree again at every level, quadratic in depth on nested metadata.
-	const entries = z.record(z.custom<JsonValue>()).safeParse(value);
+	const entries = z.record(z.string(), z.custom<JsonValue>()).safeParse(value);
 
 	if (!entries.success) {
 		// A number, boolean or null: small, and kept whole.
@@ -703,7 +703,7 @@ function toListedRow(src: SourceListItem, page: FieldBudget): ListedRow {
 }
 
 /** An exact-match metadata filter: scalar values, compared as stored. */
-const metadataFilterSchema = z.record(z.union([z.string(), z.number(), z.boolean(), z.null()]));
+const metadataFilterSchema = z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]));
 
 /**
  * Relations read per call when the caller names no `limit`. The API defaults
@@ -4103,7 +4103,7 @@ export function createHydraDBServer(
 
 				if (Array.isArray(value)) return value.map(redactValue);
 
-				const record = z.record(z.custom<JsonValue>()).safeParse(value);
+				const record = z.record(z.string(), z.custom<JsonValue>()).safeParse(value);
 
 				if (!record.success) return value;
 
@@ -4407,7 +4407,7 @@ export function createHydraDBServer(
 			.optional()
 			.describe(TOOL_DESCRIPTIONS[TOOL_NAMES.QUERY].params.titles),
 		metadata_filters: z
-			.record(z.unknown())
+			.record(z.string(), z.unknown())
 			.optional()
 			.describe(TOOL_DESCRIPTIONS[TOOL_NAMES.QUERY].params.metadata_filters),
 		num_related_chunks: z
@@ -4487,11 +4487,11 @@ export function createHydraDBServer(
 			.refine((id) => id.trim().length > 0, "id must not be blank")
 			.describe(TOOL_DESCRIPTIONS[TOOL_NAMES.UPDATE].params.id),
 		database_metadata: z
-			.record(z.unknown())
+			.record(z.string(), z.unknown())
 			.optional()
 			.describe(TOOL_DESCRIPTIONS[TOOL_NAMES.UPDATE].params.database_metadata),
 		additional_metadata: z
-			.record(z.unknown())
+			.record(z.string(), z.unknown())
 			.optional()
 			.describe(TOOL_DESCRIPTIONS[TOOL_NAMES.UPDATE].params.additional_metadata),
 		acl: z
@@ -4550,16 +4550,16 @@ export function createHydraDBServer(
 
 	const forcefulRelationsSchema = z.object({
 		ids: z.array(z.string()),
-		properties: z.record(jsonValue).optional(),
+		properties: z.record(z.string(), jsonValue).optional(),
 	});
 
 	const ingestMetadataSchema = {
 		metadata: z
-			.record(jsonValue)
+			.record(z.string(), jsonValue)
 			.optional()
 			.describe(TOOL_DESCRIPTIONS[TOOL_NAMES.INGEST].params.metadata),
 		additional_metadata: z
-			.record(jsonValue)
+			.record(z.string(), jsonValue)
 			.optional()
 			.describe(TOOL_DESCRIPTIONS[TOOL_NAMES.INGEST].params.additional_metadata),
 		relations: forcefulRelationsSchema
@@ -4595,7 +4595,7 @@ export function createHydraDBServer(
 
 	const graphSchema = z.object({
 		entities: z
-			.record(z.object({
+			.record(z.string(), z.object({
 				name: z.string(),
 				type: z.string(),
 				namespace: z.string().optional(),
@@ -4631,14 +4631,14 @@ export function createHydraDBServer(
 		is_markdown: storeSchema.is_markdown,
 		user_name: z.string().optional(),
 		custom_instructions: customInstructionsSchema,
-		graph: graphSchema.optional(),
+		graph: graphSchema.optional().describe(TOOL_DESCRIPTIONS[TOOL_NAMES.INGEST].params.graph),
 		...ingestMetadataSchema,
 	};
 
 	// Strict for the same reason as the tool inputs: `acl` on an entry was dropped without a word.
-	const ingestItemSchema = z.object(ingestItemFields, {
-		errorMap: unknownArgumentsErrorMap(TOOL_NAMES.INGEST, "in an items entry", Object.keys(ingestItemFields)),
-	}).strict();
+	const ingestItemSchema = z.strictObject(ingestItemFields, {
+		error: unknownArgumentsErrorMap(TOOL_NAMES.INGEST, "in an items entry", Object.keys(ingestItemFields)),
+	});
 
 	const appKnowledgeKindSchema = z.enum([
 		"email",
@@ -4659,13 +4659,13 @@ export function createHydraDBServer(
 		kind: appKnowledgeKindSchema,
 		provider: z.string().optional(),
 		external_id: z.string().optional(),
-		fields: z.record(jsonValue),
-		metadata: z.record(jsonValue).optional(),
-		additional_metadata: z.record(jsonValue).optional(),
-		attachments: z.array(z.record(jsonValue)).optional(),
+		fields: z.record(z.string(), jsonValue),
+		metadata: z.record(z.string(), jsonValue).optional(),
+		additional_metadata: z.record(z.string(), jsonValue).optional(),
+		attachments: z.array(z.record(z.string(), jsonValue)).optional(),
 		relations: z.union([
-			forcefulRelationsSchema,
-			z.array(z.record(jsonValue)),
+			forcefulRelationsSchema.describe(TOOL_DESCRIPTIONS[TOOL_NAMES.INGEST].params.relations),
+			z.array(z.record(z.string(), jsonValue)),
 		]).optional(),
 		acl: ingestAclSchema.optional().describe(TOOL_DESCRIPTIONS[TOOL_NAMES.INGEST].params.app_acl),
 	}).strict();
@@ -4946,7 +4946,7 @@ export function createHydraDBServer(
 		/** A cursor continues this list: follow `next_args`. Never true without `next_args`. */
 		has_more: z.boolean(),
 		next_cursor: z.number().nullable(),
-		next_args: z.record(z.unknown()).optional(),
+		next_args: z.record(z.string(), z.unknown()).optional(),
 		/** The graph the page came from; null when `kind` was unset and the knowledge read answered. */
 		kind: z.enum(["memory", "knowledge"]).nullable(),
 	};
@@ -5019,7 +5019,7 @@ export function createHydraDBServer(
 			id: z.string(),
 			title: z.string().optional(),
 			type: z.string().optional(),
-			fields: z.record(jsonValue).optional(),
+			fields: z.record(z.string(), jsonValue).optional(),
 			fields_truncated: z.boolean().optional(),
 			comments: z.array(listedRow).optional(),
 			comments_truncated: z.boolean().optional(),
@@ -5039,11 +5039,11 @@ export function createHydraDBServer(
 				provider: z.string().optional(),
 				parent_external_id: z.string().optional(),
 				connector_id: z.string().optional(),
-				fields: z.record(jsonValue).optional(),
+				fields: z.record(z.string(), jsonValue).optional(),
 				fields_truncated: z.boolean().optional(),
 				comments: z.array(listedRow).optional(),
 				comments_truncated: z.boolean().optional(),
-				children_args: z.record(z.unknown()).optional(),
+				children_args: z.record(z.string(), z.unknown()).optional(),
 				inspect_args: z.object({ id: z.string(), database: z.string(), collection: z.string().optional(), acl: z.array(z.string()).optional() }).optional(),
 			}),
 		),
@@ -5051,7 +5051,7 @@ export function createHydraDBServer(
 		total: z.number(),
 		page: z.number(),
 		has_more: z.boolean(),
-		next_args: z.record(z.unknown()).optional(),
+		next_args: z.record(z.string(), z.unknown()).optional(),
 	};
 
 	const ingestOutputSchema = {
@@ -5135,7 +5135,7 @@ export function createHydraDBServer(
 			})
 			.describe(TOOL_DESCRIPTIONS[TOOL_NAMES.GRAPH_QUERY].params.query),
 		params: z
-			.record(z.unknown())
+			.record(z.string(), z.unknown())
 			.optional()
 			.describe(TOOL_DESCRIPTIONS[TOOL_NAMES.GRAPH_QUERY].params.params),
 		...graphScopeSchema,
@@ -5172,7 +5172,7 @@ export function createHydraDBServer(
 	const graphRowsOutputSchema = {
 		database: z.string(),
 		collection: z.string(),
-		rows: z.array(z.record(z.unknown())),
+		rows: z.array(z.record(z.string(), z.unknown())),
 		row_count: z.number(),
 		rows_shown: z.number(),
 		truncated: z.boolean(),
@@ -5927,8 +5927,8 @@ export function createHydraDBServer(
 			name: (typeof CONNECTOR_TOOL_NAMES)[number],
 			annotations: typeof readOnly,
 			fields: Fields,
-			run: (input: z.output<z.ZodObject<Fields, "strict">>, signal?: AbortSignal) => Promise<ConnectorToolResponse>,
-			rule?: { check: (input: z.output<z.ZodObject<Fields, "strict">>) => boolean; message: string },
+			run: (input: z.output<z.ZodObject<Fields, z.core.$strict>>, signal?: AbortSignal) => Promise<ConnectorToolResponse>,
+			rule?: { check: (input: z.output<z.ZodObject<Fields, z.core.$strict>>) => boolean; message: string },
 		) => {
 			const schema = z.object(fields).strict();
 			const parser = rule ? schema.refine(rule.check, { message: rule.message }) : schema;

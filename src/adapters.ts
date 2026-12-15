@@ -133,7 +133,7 @@ export function toMemoryList(data: SDK.ListV2ListResponse): MemoryList {
 	// Wire responses use `user_memories`; SDK 2.1.8 decodes that field and each
 	// row to camelCase. Historical responses can also carry an `.inner` wrapper.
 	const d = data as unknown as Record<string, unknown>;
-	const parsedInner = z.record(z.unknown()).safeParse(d.inner);
+	const parsedInner = z.record(z.string(), z.unknown()).safeParse(d.inner);
 	const inner = parsedInner.success ? parsedInner.data : undefined;
 	const container =
 		(asRecords(d.user_memories) || asRecords(d.userMemories) ? d : inner) ?? d;
@@ -178,7 +178,7 @@ export type JsonValue = string | number | boolean | null | JsonValue[] | { [key:
 export type ListedFields = { [name: string]: JsonValue };
 
 export const jsonValue: z.ZodType<JsonValue> = z.lazy(() =>
-	z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(jsonValue), z.record(jsonValue)]),
+	z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(jsonValue), z.record(z.string(), jsonValue)]),
 );
 
 // A field of the wrong type reads as absent rather than failing the row,
