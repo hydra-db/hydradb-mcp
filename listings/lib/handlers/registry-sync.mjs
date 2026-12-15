@@ -1,3 +1,7 @@
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { resolve } from "node:path";
+import { render } from "../context.mjs";
+
 // registry-sync: never submits. Checks that a listing fed by the Official
 // Registry (or a crawler) reflects the current version, and reports drift.
 const UA = { "User-Agent": "hydradb-mcp-listings", Accept: "application/json, text/html" };
@@ -122,6 +126,12 @@ export async function registrySync(entry, run) {
         result.actions.push(`onboarding request waits until ${ctx.registryName} is published to the Official Registry (manual publish, owner TBD)`);
       } else {
         result.actions.push(`would post the onboarding comment in ${entry.onboarding_discussion.repo} discussion #${entry.onboarding_discussion.number} (a person posts it)`);
+        if (entry.template && run.outDir) {
+          mkdirSync(run.outDir, { recursive: true });
+          writeFileSync(resolve(run.outDir, "github-onboarding.md"), render(readFileSync(resolve(run.listingsDir, entry.template), "utf8"), ctx));
+          result.actions.push("draft saved to github-onboarding.md");
+        }
+
         result.manual = ["Approve posting the GitHub onboarding comment (draft in the output folder)."];
       }
 

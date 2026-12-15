@@ -129,8 +129,8 @@ jobs:
             if git cat-file -e "FETCH_HEAD:state.json" 2>/dev/null; then
               git show "FETCH_HEAD:state.json" > listings-out/state.json
             else
-              echo "$STATE_BRANCH has no state.json; starting with empty state"
-              echo "$empty" > listings-out/state.json
+              echo "::error::$STATE_BRANCH exists but has no state.json; not starting with empty state."
+              exit 1
             fi
           fi
 
