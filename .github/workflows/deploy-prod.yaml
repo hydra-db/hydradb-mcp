@@ -25,7 +25,7 @@ jobs:
       id-token: write
       contents: read
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - uses: aws-actions/configure-aws-credentials@v6.3.2
         with:
@@ -189,7 +189,7 @@ jobs:
         if: env.USE_CI_APP != 'true'
         run: echo "::warning::CI_DEPLOYER_APP_ID or CI_DEPLOYER_PRIVATE_KEY is not set; pushing to hydradb-argocd with INFRA_REPO_TOKEN (ENG-5516)"
 
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           repository: ${{ env.INFRA_REPO }}
           token: ${{ steps.app-token.outputs.token || secrets.INFRA_REPO_TOKEN }}
