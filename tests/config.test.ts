@@ -140,10 +140,14 @@ test("missing required config throws naming the canonical variable", () => {
 		() => resolveConfig({ HYDRADB_DATABASE: "db" }, warn),
 		/HYDRADB_API_KEY/,
 	);
-	assert.throws(
-		() => resolveConfig({ HYDRADB_API_KEY: "key" }, warn),
-		/HYDRADB_DATABASE/,
-	);
+});
+
+test("a key with no database starts with no default database, as on the hosted server", () => {
+	const { warn, messages } = collect();
+	const config = resolveConfig({ HYDRADB_API_KEY: "key" }, warn);
+	assert.equal(config.database, "");
+	assert.equal(config.graph.database, "");
+	assert.deepEqual(messages, []);
 });
 
 test("timeout and retry overrides are read when set", () => {

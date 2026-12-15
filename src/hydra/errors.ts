@@ -161,6 +161,96 @@ function fromEnvelope(body: unknown): string | undefined {
 	return `${parts.join(": ")}${trailer}`;
 }
 
+/** Where a refusal without its own `upgrade_url` sends the caller. */
+const DEFAULT_UPGRADE_URL = "https://app.hydradb.com/upgrade";
+
+const BILLING_CODES = new Set(["PLAN_LIMITED", "DAILY_READ_LIMIT", "DAILY_LIMIT"]);
+
+/** A non-empty string, or a number written as one; anything else is absent. */
+const scalar = z.union([z.string().min(1), z.number().transform(String)]).optional().catch(undefined);
+
+/**
+ * The fields a starter-credit refusal carries. Each key is read under its wire
+ * name and its camelCase name: the SDK parses some 402 bodies through its own
+ * types, which rename `error_code` and `upgrade_url`.
+ */
+const refusalFields = z
+	.object({
+		error_code: scalar,
+		errorCode: scalar,
+		upgrade_url: scalar,
+		upgradeUrl: scalar,
+		counter: scalar,
+		limit: scalar,
+		used: scalar,
+		resets_at: scalar,
+		resetsAt: scalar,
+	})
+	.optional()
+	.catch(undefined);
+
+/** The parts of the error envelope a starter-credit refusal is read from. Never fails. */
+export const RefusalEnvelope = z
+	.object({
+		error: z.object({ code: scalar, details: refusalFields }).optional().catch(undefined),
+		detail: refusalFields,
+		meta: envelopeMeta.optional().catch(undefined),
+	})
+	.catch({});
+
+export type RefusalEnvelope = z.infer<typeof RefusalEnvelope>;
+
+/**
+ * The one line every HydraDB client shows for a starter-credit refusal (a 402
+ * PLAN_LIMITED, DAILY_READ_LIMIT or DAILY_LIMIT), or undefined for any other
+ * failure. The server's message is longer and differs by reason. The fields
+ * ride in `detail`, not `error`.
+ */
+export function billingRefusal(status: number | undefined, envelope: RefusalEnvelope): string | undefined {
+	if (status !== 402) return undefined;
+
+	const { error, detail } = envelope;
+	const code = error?.code ?? detail?.error_code ?? detail?.errorCode;
+
+	if (code == null || !BILLING_CODES.has(code)) return undefined;
+
+	const details = error?.details;
+
+	if (code === "PLAN_LIMITED") {
+		const url = detail?.upgrade_url ?? detail?.upgradeUrl ?? details?.upgrade_url ?? details?.upgradeUrl ?? DEFAULT_UPGRADE_URL;
+
+		return `Your HydraDB workspace is read-only until you add a plan: ${url}`;
+	}
+
+	const counter = detail?.counter ?? details?.counter ?? "request";
+	const used = detail?.used ?? details?.used ?? "?";
+	const limit = detail?.limit ?? details?.limit ?? "?";
+	const resetsAt = detail?.resets_at ?? detail?.resetsAt ?? details?.resets_at ?? details?.resetsAt ?? "00:00 UTC";
+
+	return `Daily ${counter} limit reached (${used}/${limit}); resets at ${resetsAt}`;
+}
+
+/**
+ * The message for a failure. A starter-credit refusal is final, so it reads as
+ * that one line (with the request id); the path and JSON of the usual template
+ * would only bury it. Anything else keeps `Hydra DB ${path} → ${status}: …`.
+ */
+function failureMessage(
+	path: string,
+	status: number | undefined,
+	envelope: RefusalEnvelope,
+	detail: () => string,
+	known: readonly string[],
+): string {
+	const refusal = billingRefusal(status, envelope);
+
+	if (refusal == null) return `Hydra DB ${path} → ${status != null ? String(status) : "ERR"}: ${detail()}`;
+
+	const requestId = envelope.meta?.request_id || envelope.meta?.requestId;
+
+	return scrub(requestId ? `${refusal} (request_id: ${requestId})` : refusal, known);
+}
+
 function bodyToString(body: unknown, known: readonly string[]): string {
 	if (body == null) return "";
 
@@ -213,7 +303,7 @@ export function responseError(
 	headers?: Headers,
 ): HydraWrapperError {
 	return new HydraWrapperError(
-		`Hydra DB ${path} → ${status}: ${bodyToString(body, known)}`,
+		failureMessage(path, status, RefusalEnvelope.parse(body), () => bodyToString(body, known), known),
 		path,
 		{ status, body, headers },
 	);
@@ -272,12 +362,11 @@ export function translateError(
 ): HydraWrapperError {
 	if (err instanceof HydraDBError) {
 		const status = err.statusCode;
-		const statusText = status != null ? String(status) : "ERR";
 		// A failure with no response (an abort, a timeout, a dropped connection)
 		// has no body to show; the SDK's own message is then the diagnosis.
-		const detail = bodyToString(err.body, known) || scrub(err.message, known);
+		const detail = () => bodyToString(err.body, known) || scrub(err.message, known);
 		return new HydraWrapperError(
-			`Hydra DB ${path} → ${statusText}: ${detail}`,
+			failureMessage(path, status, RefusalEnvelope.parse(err.body), detail, known),
 			path,
 			{ status, body: err.body, cause: err },
 		);

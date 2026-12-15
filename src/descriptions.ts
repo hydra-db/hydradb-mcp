@@ -404,7 +404,7 @@ const UPDATE_BODY = `Edit one existing context item without re-ingesting it. Tak
 
 \`database_metadata\` and \`additional_metadata\` MERGE the supplied keys into their existing maps. Database metadata keys must satisfy the collection's schema when it has one. Additional metadata is free-form.
 
-\`acl\` REPLACES the complete access list rather than merging it. Send every principal that should retain access. Pass \`[]\` or \`null\` to make the item private. Pass [\"__public__\"] to make it available to every identified caller. Omit \`acl\` to leave access unchanged.
+\`acl\` REPLACES the complete access list rather than merging it. Send every principal that should retain access. Pass \`[]\` or \`null\` to make the item private. Pass ["__public__"] to make it available to every identified caller. Omit \`acl\` to leave access unchanged.
 
 This write is idempotent. If the response reports a partial commit or search-index synchronization failure, retry the identical request to converge it.`;
 

@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The stdio server starts with only `HYDRADB_API_KEY`. Before, it exited when
+  `HYDRADB_DATABASE` was not set, so a new user could not call
+  `hydradb_databases` or `hydradb_database_create`. Tools that need a database
+  now take `database` or return a clear error, as on the hosted server.
+- A starter-credit refusal (HTTP 402 `PLAN_LIMITED`, `DAILY_READ_LIMIT` or
+  `DAILY_LIMIT`) now reads as one line: "Your HydraDB workspace is read-only
+  until you add a plan: <upgrade_url>" or "Daily <counter> limit reached
+  (<used>/<limit>); resets at <resets_at>". Connector tools no longer answer
+  a 402 with "review connector health and retry". A 402 was already never
+  retried.
+
 ## [1.11.4] - 2026-12-14
 
 ### Added
