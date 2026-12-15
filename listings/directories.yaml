@@ -17,14 +17,20 @@
 #   requires           placeholders that must be filled before the entry can be submitted
 
 settings:
-  # The ONE place the registry namespace is set. PR #184 uses com.hydradb/mcp;
-  # PR #169 uses io.github.hydra-db/hydradb-memory. Change it here if #169 wins.
+  # The ONE place the registry namespace is set: com.hydradb/mcp.
+  # PR #169 (io.github.hydra-db/hydradb-memory) was closed in favor of PR #184.
+  # Publishing server.json to the Official MCP Registry is manual, done after
+  # each release by a person (owner: TBD).
   registry_name: com.hydradb/mcp
   registry_url: https://registry.modelcontextprotocol.io
   github_registry_url: https://api.mcp.github.com
   source_repo: hydra-db/hydradb-mcp
   npm_package: "@hydradb/mcp"
-  # Account that owns the forks and opens PRs/issues. Empty = the account behind LISTINGS_GITHUB_TOKEN.
+  # Account that owns the forks and opens PRs/issues on outside directory repos.
+  # Decision: a dedicated HydraDB bot account, not created yet (name TBD).
+  # Leave empty until it exists; empty = the account behind LISTINGS_GITHUB_TOKEN,
+  # so LISTINGS_GITHUB_TOKEN must be a fine-grained token from that bot account,
+  # limited to public repositories.
   pr_account: ""
   branch_prefix: hydradb-mcp-
   summary_issue_title: "MCP directory listings: status and manual steps"
@@ -64,7 +70,7 @@ directories:
     version_update: true
     cadence: on-release
     secrets: []
-    notes: "Publishing is done by the registry publish workflow (PR #169 pattern), not by this runner. This entry only verifies that the listed version matches package.json."
+    notes: "Publishing is manual: after each npm release, the owner (TBD) runs mcp-publisher login http --domain hydradb.com and mcp-publisher publish. This runner never publishes; it verifies the listed version and reports waiting-manual-publish until the manual publish is done."
 
   - id: glama-connector
     name: Glama connector (hosted endpoint)

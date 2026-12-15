@@ -19,12 +19,10 @@ It writes summary.md (also posted to a summary issue in apply mode) listing ever
     merge to main (version bump)
             |
             v
-     "Publish to npm"  --->  "Publish to MCP Registry" (PR #169 workflow pattern;
-            |                  publishes server.json for the configured namespace)
-            |                          |
-            +---- workflow_run --------+  (falls back to npm publish until the
-                                       |   registry workflow is on main)
-                                       v
+     "Publish to npm" succeeds on main
+            |
+            |  workflow_run
+            v
                   .github/workflows/sync-mcp-listings.yaml
                      |  restore state.json from listings-state
                      v
@@ -56,15 +54,21 @@ Files:
 
 No npm dependencies: the YAML reader is listings/lib/yaml.mjs. Node 18+.
 
-## Relationship to PR #169 and the namespace
+## Namespace and the manual registry publish
 
-The namespace is one value, settings.registry_name in listings/directories.yaml (or the LISTINGS_REGISTRY_NAME repository variable). It is com.hydradb/mcp now. This pipeline does not publish to the Official Registry; that stays with the registry publish workflow from PR #169. The sync workflow starts after "Publish to MCP Registry" succeeds. If that workflow is not on main, it starts after "Publish to npm" instead (disable the fallback with LISTINGS_REGISTRY_WORKFLOW=true once the registry workflow exists).
+The namespace is one value, settings.registry_name in listings/directories.yaml (or the LISTINGS_REGISTRY_NAME repository variable). It is com.hydradb/mcp. PR #169, which used io.github.hydra-db/hydradb-memory, was closed in favor of PR #184.
 
-If com.hydradb/mcp is kept, #169's workflow needs its login changed from github-oidc to HTTP domain auth with the MCP_PRIVATE_KEY secret, because OIDC only grants io.github.hydra-db/*. That change is not in this PR.
+Publishing to the Official MCP Registry stays manual for each release. There is no registry publish workflow. After npm has the new version, the owner (TBD) updates the versions in server.json if needed, runs `mcp-publisher login http --domain hydradb.com`, then `mcp-publisher publish`. The domain must first be verified with the file at https://hydradb.com/.well-known/mcp-registry-auth.
+
+This pipeline never publishes to the registry; it only checks it. Between the npm publish and the manual registry publish, the official-registry check reports "waiting-manual-publish" and adds the publish as a pending manual step. It does not fail. Entries that depend on the registry (GitHub MCP Registry / VS Code, Glama connector, PulseMCP) report "waiting-registry" until the server is listed.
+
+## Account for outside PRs and issues
+
+PRs and issues on outside directory repos are opened by a dedicated HydraDB bot account. The account is not created yet (name TBD). settings.pr_account in listings/directories.yaml stays empty until then; empty means the account behind LISTINGS_GITHUB_TOKEN. LISTINGS_GITHUB_TOKEN must be a fine-grained token from that bot account, limited to public repositories, with permission to fork and to write contents and pull requests.
 
 ## Triggers
 
-- workflow_run after "Publish to MCP Registry" or "Publish to npm" completes successfully on main.
+- workflow_run after "Publish to npm" completes successfully on a push to main.
 - workflow_dispatch with apply (default false) and only.
 - Weekly cron (Mondays 06:17 UTC = 01:17 Toronto): read-only --verify.
 
@@ -74,26 +78,26 @@ Real submissions need the repository variable LISTINGS_APPLY=true. Without it ev
 
 ## Setup
 
-1. Decide the namespace; set settings.registry_name if it is not com.hydradb/mcp.
-2. Add secret LISTINGS_GITHUB_TOKEN: a fine-grained PAT or GitHub App token for the PR account, with public-repo fork, contents and pull-request write. Choose the account (see open questions).
-3. Set variables LISTINGS_SUPPORT_EMAIL and LISTINGS_LOGO_URL (public HTTPS URL of listings/assets/logo-400.png).
-4. LobeHub, once: a person runs lhm login, lhm github connect and claims hydra-db-hydradb-mcp; store ~/.lobehub-market/user-credentials.json as LOBEHUB_USER_CREDENTIALS.
-5. Glama: an org member claims the listing and adds the Glama badge to the README (unblocks punkpeye/awesome-mcp-servers).
-6. Fill the remaining placeholder values in settings.vars (Glama connector namespace and backlink, Cursor plugin repo, review contact).
-7. Run node listings/sync.mjs and review listings-out/.
-8. Set LISTINGS_APPLY=true when the planned PRs and issues are approved.
+1. Namespace: com.hydradb/mcp (settled).
+2. Create the dedicated HydraDB bot account. Add secret LISTINGS_GITHUB_TOKEN: a fine-grained token from that bot account, limited to public repositories, with permission to fork and to write contents and pull requests.
+3. Name the owner of the manual registry publish (TBD).
+4. Set variables LISTINGS_SUPPORT_EMAIL and LISTINGS_LOGO_URL (public HTTPS URL of listings/assets/logo-400.png).
+5. LobeHub, once: a person runs lhm login, lhm github connect and claims hydra-db-hydradb-mcp; store ~/.lobehub-market/user-credentials.json as LOBEHUB_USER_CREDENTIALS.
+6. Glama: an org member claims the listing and adds the Glama badge to the README (unblocks punkpeye/awesome-mcp-servers).
+7. Fill the remaining placeholder values in settings.vars (Glama connector namespace and backlink, Cursor plugin repo, review contact).
+8. Run node listings/sync.mjs and review listings-out/.
+9. Set LISTINGS_APPLY=true when the planned PRs and issues are approved.
 
 ## Secrets and variables
 
 | Name | Kind | Used for |
 | --- | --- | --- |
-| LISTINGS_GITHUB_TOKEN | secret | Forks, branches, PRs and issues on other repos |
+| LISTINGS_GITHUB_TOKEN | secret | Forks, branches, PRs and issues on other repos. Fine-grained token from the dedicated HydraDB bot account (TBD), limited to public repositories |
 | LOBEHUB_USER_CREDENTIALS | secret | LobeHub CLI login (contents of user-credentials.json) |
 | GITHUB_TOKEN (built-in) | token | Summary issue and listings-state branch in this repo; read-only GitHub calls in dry runs |
 | LISTINGS_SUPPORT_EMAIL, LISTINGS_LOGO_URL | variables | Template values |
 | LISTINGS_APPLY | variable | Enables real submissions on release runs |
 | LISTINGS_REGISTRY_NAME | variable | Optional namespace override |
-| MCP_PRIVATE_KEY | secret | Only for the registry publish workflow if com.hydradb/mcp is chosen; not used by this runner |
 
 ## The 19 directories
 
@@ -101,7 +105,7 @@ The checklist has 19 rows; row 18 groups three lists, so the config has 21 entri
 
 | # | Directory | Method | Level | Why |
 | --- | --- | --- | --- | --- |
-| 1 | Official MCP Registry | registry-sync | Automated (by the publish workflow) | Publishing is automated by the #169-style workflow; this runner verifies the version. For com.hydradb/mcp that workflow needs the HTTP key secret. |
+| 1 | Official MCP Registry | registry-sync | Manual publish | A person publishes server.json after each release (owner TBD); this runner verifies the version and reports "waiting-manual-publish" until then. |
 | 2 | Glama connector | registry-sync | Partial | Imported hourly from the Official Registry; claiming and test profile are one-time human steps. |
 | 3 | Glama server listing | manual | Partial | Glama re-crawls the repo; claiming needs an org member, no API. |
 | 4 | GitHub MCP Registry / VS Code | registry-sync | Partial | First onboarding is curated by GitHub after a discussion comment; later versions sync. |

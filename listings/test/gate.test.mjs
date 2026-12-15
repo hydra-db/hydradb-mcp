@@ -20,6 +20,9 @@ function setup() {
   const work = join(base, "work");
   execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
   execFileSync("git", ["clone", "-q", origin, work], { stdio: "ignore" });
+  // Safety: this test repo's origin must be the throwaway bare repo, never GitHub.
+  const url = sh(work, "remote", "get-url", "origin");
+  if (url !== origin || !origin.startsWith(tmpdir())) throw new Error(`refusing to run: test origin is ${url}`);
   sh(work, "config", "user.name", "test");
   sh(work, "config", "user.email", "test@example.com");
   mkdirSync(join(work, "listings"));

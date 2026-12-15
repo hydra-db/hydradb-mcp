@@ -2,10 +2,10 @@ name: Sync MCP listings
 
 # Keeps HydraDB's MCP directory listings in step with each release.
 #
-# Runs after "Publish to MCP Registry" (the registry publish workflow from
-# PR #169, or its com.hydradb equivalent) succeeds on main. Until that workflow
-# exists on main, it falls back to running after "Publish to npm" succeeds on a
-# push to main. A weekly schedule re-checks the listings without submitting.
+# Runs after "Publish to npm" succeeds on a push to main. Publishing to the
+# Official MCP Registry is manual (a person publishes server.json after each
+# release), so there is no registry publish workflow to wait for. A weekly
+# schedule re-checks the listings without submitting.
 #
 # Safety: real submissions happen only when the repository variable
 # LISTINGS_APPLY is "true". Otherwise every run is a dry run that plans and
@@ -16,7 +16,7 @@ name: Sync MCP listings
 
 on:
   workflow_run:
-    workflows: ["Publish to MCP Registry", "Publish to npm"]
+    workflows: ["Publish to npm"]
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -45,10 +45,8 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       github.event_name == 'schedule' ||
       (github.event.workflow_run.conclusion == 'success' &&
-       (github.event.workflow_run.name == 'Publish to MCP Registry' ||
-        (github.event.workflow_run.name == 'Publish to npm' &&
-         github.event.workflow_run.event == 'push' &&
-         vars.LISTINGS_REGISTRY_WORKFLOW != 'true')))
+       github.event.workflow_run.name == 'Publish to npm' &&
+       github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

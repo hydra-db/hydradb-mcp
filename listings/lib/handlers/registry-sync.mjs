@@ -29,6 +29,27 @@ export async function officialRegistryStatus(fetchImpl, settings, ctx) {
   return { listed: true, version, status, detail: `latest listed version ${version}${status ? ` (${status})` : ""}` };
 }
 
+// Publishing to the Official MCP Registry is manual. After npm has a new
+// version and before a person publishes server.json, the registry is behind.
+// That is a pending human step, not an error.
+export const MANUAL_PUBLISH_STEP =
+  "waiting for manual registry publish: run 'mcp-publisher login http --domain hydradb.com', then 'mcp-publisher publish' (owner: TBD)";
+
+async function npmHasVersion(fetchImpl, ctx) {
+  const name = encodeURIComponent(ctx.npmPackage).replace(/^%40/, "@");
+  const r = await get(fetchImpl, `https://registry.npmjs.org/${name}/${encodeURIComponent(ctx.version)}`);
+  return r.ok;
+}
+
+function cmpVersion(a, b) {
+  const pa = String(a).split(".").map(Number);
+  const pb = String(b).split(".").map(Number);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) - (pb[i] ?? 0);
+  }
+  return 0;
+}
+
 export async function registrySync(entry, run) {
   const { ctx, settings, fetchImpl = fetch, gh } = run;
   const result = { id: entry.id, method: entry.method, actions: [], status: "planned" };
@@ -38,10 +59,18 @@ export async function registrySync(entry, run) {
   switch (entry.check) {
     case "official-registry": {
       if (reg.unknown) { result.status = "unknown"; result.actions.push(reg.detail); break; }
+      const behind = !reg.listed || (reg.version !== ctx.version && (!reg.version || cmpVersion(reg.version, ctx.version) < 0));
+      if (behind && (await npmHasVersion(fetchImpl, ctx))) {
+        result.status = "waiting-manual-publish";
+        result.actions.push(reg.listed ? `registry has ${reg.version}, npm and package.json have ${ctx.version}` : reg.detail);
+        result.actions.push(MANUAL_PUBLISH_STEP);
+        result.manual = [`Publish ${ctx.registryName} ${ctx.version} to the Official MCP Registry by hand: mcp-publisher login http --domain hydradb.com, then mcp-publisher publish (owner: TBD).`];
+        break;
+      }
       if (!reg.listed) {
         result.status = "not-listed";
         result.actions.push(reg.detail);
-        result.actions.push("publishing is the job of the registry publish workflow; this runner never publishes");
+        result.actions.push(`${ctx.npmPackage}@${ctx.version} is not on npm yet; the registry can list it only after the npm publish`);
         break;
       }
       if (reg.version === ctx.version) {
@@ -68,7 +97,8 @@ export async function registrySync(entry, run) {
       result.status = "not-listed";
       result.actions.push("not in the GitHub MCP Registry");
       if (!reg.listed) {
-        result.actions.push(`onboarding request waits until ${ctx.registryName} is published to the Official Registry`);
+        result.status = "waiting-registry";
+        result.actions.push(`onboarding request waits until ${ctx.registryName} is published to the Official Registry (manual publish, owner TBD)`);
       } else {
         result.actions.push(`would post the onboarding comment in ${entry.onboarding_discussion.repo} discussion #${entry.onboarding_discussion.number} (a person posts it)`);
         result.manual = ["Approve posting the GitHub onboarding comment (draft in the output folder)."];
@@ -79,13 +109,13 @@ export async function registrySync(entry, run) {
       const r = await get(fetchImpl, "https://glama.ai/mcp/connectors?query=hydradb", { "User-Agent": "Mozilla/5.0 hydradb-mcp-listings" });
       if (!r.ok) { result.status = "unknown"; result.actions.push(`Glama connectors answered ${r.status || r.error}`); break; }
       const listed = /mcp\/connectors\/[^"'\s]*hydradb/i.test(r.text);
-      result.status = listed ? "listed" : "not-listed";
-      result.actions.push(listed ? "Glama connector found" : `no Glama connector found${reg.listed ? " yet (Glama imports from the Official Registry hourly)" : "; it appears after the Official Registry publish"}`);
+      result.status = listed ? "listed" : reg.listed ? "not-listed" : "waiting-registry";
+      result.actions.push(listed ? "Glama connector found" : `no Glama connector found${reg.listed ? " yet (Glama imports from the Official Registry hourly)" : "; it appears after the manual Official Registry publish"}`);
       if (listed) result.manual = ["One-time: claim the Glama connector and set its test profile."];
       break;
     }
     case "pulsemcp": {
-      result.status = reg.listed ? "waiting-on-pulsemcp" : "not-listed";
+      result.status = reg.listed ? "waiting-on-pulsemcp" : "waiting-registry";
       result.actions.push("PulseMCP submissions are paused; it says it will ingest Official Registry entries when it reopens");
       result.actions.push(reg.listed ? `Official Registry has ${reg.version}` : reg.detail);
       break;
