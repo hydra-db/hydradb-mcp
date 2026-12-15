@@ -9,6 +9,16 @@ Run it two ways, same tools either way:
 
 Upgrading from 1.9.x or older? See [Upgrading from 1.9.x or older](#upgrading-from-19x-or-older).
 
+## Set up with a coding agent
+
+The fastest way to set up HydraDB, with no account or API key first. Tell Claude Code, Codex, Cursor or another coding agent:
+
+```text
+Set up HydraDB in this project by following https://docs.hydradb.com/get-started/prompt.md
+```
+
+Or run the setup tool yourself with `npx -y @hydradb/setup@latest login`, then `npx -y @hydradb/setup@latest init --agent claude-code` (or `codex`, `cursor`, `vscode`, `gemini`, `generic`). It signs you up or in through the browser, creates a database and a key for the project, and connects your agent. It also adds this MCP server, so there is nothing else to install.
+
 ## Available Tools
 
 | Tool | What it does |
