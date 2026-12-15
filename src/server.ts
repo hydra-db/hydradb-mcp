@@ -4166,6 +4166,10 @@ export function createHydraDBServer(
 				throw new Error("HydraDB refused this connection's credentials for the request. Reconnecting the connector will not change that.");
 			}
 
+			// A billing refusal (402) is HydraDB's own text, never the provider's: pass it
+			// through, since "review connector health and retry" cannot fix it.
+			if (error.status === 402) throw new Error(error.message);
+
 			if (error.status === 404) {
 				throw new Error("The connector or resource was not found.");
 			}
