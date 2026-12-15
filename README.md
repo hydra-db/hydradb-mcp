@@ -562,7 +562,7 @@ and macOS, see [Troubleshooting](#troubleshooting) if the client cannot find
 | Variable             | Description                          | Default                   |
 | -------------------- | ------------------------------------ | ------------------------- |
 | `HYDRADB_API_KEY`    | Your Hydra DB API key                | *Required*                |
-| `HYDRADB_DATABASE`   | Your Hydra DB database (tenant scope) | *Required*                |
+| `HYDRADB_DATABASE`   | Your Hydra DB database (tenant scope) | None. Without it, tools that need a database take `database` or return an error. `hydradb_databases` and `hydradb_database_create` still work. |
 | `HYDRADB_COLLECTION` | Collection (sub-tenant) for partitioning | *none* — unset means the workspace's own collection; the model can also name one per call via `collection`/`collections` (see `hydradb_list_collections`) |
 | `HYDRADB_BASE_URL`   | Base URL override                    | `https://api.hydradb.com` |
 | `HYDRADB_LOG_LEVEL`  | Log level: DEBUG, INFO, WARN, ERROR  | `ERROR`                   |

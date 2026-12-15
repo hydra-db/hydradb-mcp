@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The stdio server starts with only `HYDRADB_API_KEY`. Before, it exited when
+  `HYDRADB_DATABASE` was not set, so a new user could not call
+  `hydradb_databases` or `hydradb_database_create`. Tools that need a database
+  now take `database` or return a clear error, as on the hosted server.
+
 ## [1.11.3] - 2026-12-11
 
 ### Changed

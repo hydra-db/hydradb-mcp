@@ -817,10 +817,10 @@ export class ScopeNotAllowedError extends Error {
 export class NoDatabaseError extends Error {
 	constructor() {
 		super(
-			"No database selected. This connection has no default database (the X-HydraDB-Database " +
-				"header was not sent), and this call did not pass `database`. Call hydradb_databases to " +
-				"list your databases, or hydradb_database_create to make one, then pass `database` on " +
-				"this call. Or reconnect with the X-HydraDB-Database header to set a default.",
+			"No database selected. This connection has no default database, and this call did not " +
+				"pass `database`. Call hydradb_databases to list your databases, or " +
+				"hydradb_database_create to make one, then pass `database` on this call. To set a " +
+				"default, set HYDRADB_DATABASE (stdio) or send the X-HydraDB-Database header (HTTP).",
 		);
 		this.name = "NoDatabaseError";
 	}

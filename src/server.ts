@@ -827,7 +827,7 @@ export function createHydraDBServer(
 		connectorConfig = config.connectors;
 		databaseTools = config.databaseTools;
 		logger.info(
-			`Hydra DB connected (database=${config.database}, collection=${config.collection})`,
+			`Hydra DB connected (database=${config.database || "(none)"}, collection=${config.collection})`,
 		);
 	}
 
