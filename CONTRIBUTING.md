@@ -95,7 +95,7 @@ cp .env.example .env
 
 Edit `.env` and add your HydraDB credentials:
 
-- `HYDRA_DB_API_KEY` -- your HydraDB API key (get one at https://app.hydradb.com)
+- `HYDRA_DB_API_KEY` -- your HydraDB API key (get one at https://app.hydradb.com?utm_source=github&utm_medium=readme&utm_campaign=hydradb-mcp)
 - `HYDRA_DB_TENANT_ID` -- your tenant ID from the HydraDB dashboard
 
 Never commit this file -- it is already in `.gitignore`.

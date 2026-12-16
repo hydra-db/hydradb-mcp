@@ -31,7 +31,7 @@ This security policy covers the hydradb-mcp repository, including:
 
 ### Out of Scope
 
-- The HydraDB API service itself (report those to HydraDB directly via https://docs.hydradb.com).
+- The HydraDB API service itself (report those to HydraDB directly via https://docs.hydradb.com/get-started/v2/introduction?utm_source=github&utm_medium=readme&utm_campaign=hydradb-mcp).
 - Third-party dependencies (report those to the respective maintainers, but let us know if a dependency vulnerability affects hydradb-mcp).
 - Issues that require physical access to a machine running the server.
 

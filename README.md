@@ -1,6 +1,6 @@
 # Hydra DB — MCP Server
 
-MCP (Model Context Protocol) server for [Hydra DB](https://hydradb.com), the state-of-the-art agentic memory. Provides tools for storing, recalling, and managing memories with knowledge-graph enriched context.
+MCP (Model Context Protocol) server for [Hydra DB](https://hydradb.com?utm_source=github&utm_medium=readme&utm_campaign=hydradb-mcp), the state-of-the-art agentic memory. Provides tools for storing, recalling, and managing memories with knowledge-graph enriched context.
 
 Run it two ways, same tools either way:
 
@@ -107,7 +107,7 @@ for both completion links and defaults to `https://dashboard.hydradb.com`.
 
 ### Graph tools (Cypher)
 
-Hydra DB also runs **property graphs you model and own end to end**, queried in [Cypher](https://docs.hydradb.com/essentials/v2/graph-collections-byog). This is a different product surface from the memory and knowledge above, and nothing crosses between them: `hydradb_query` cannot see graph data, and `hydradb_graph_query` cannot see memories.
+Hydra DB also runs **property graphs you model and own end to end**, queried in [Cypher](https://docs.hydradb.com/essentials/v2/bring-your-own-graph?utm_source=github&utm_medium=readme&utm_campaign=hydradb-mcp). This is a different product surface from the memory and knowledge above, and nothing crosses between them: `hydradb_query` cannot see graph data, and `hydradb_graph_query` cannot see memories.
 
 | Tool | What it does |
 |---|---|
@@ -558,7 +558,7 @@ Checks whether ingested sources have finished indexing.
 
 ### Get Your Credentials
 
-1. Get your Hydra DB API Key from [Hydra DB](https://app.hydradb.com)
+1. Get your Hydra DB API Key from [Hydra DB](https://app.hydradb.com?utm_source=github&utm_medium=readme&utm_campaign=hydradb-mcp)
 2. Get your database name from the Hydra DB dashboard
 
 The client configs below start the server with `npx -y @hydradb/mcp@latest`.
