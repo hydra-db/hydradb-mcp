@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `cross-spawn` in the lockfile moves from 7.0.6 to 7.1.2, past
+  GHSA-ghv9-86vm-4v8m. It comes in through `@modelcontextprotocol/sdk`.
+
 ## [1.11.4] - 2026-12-14
 
 ### Added
