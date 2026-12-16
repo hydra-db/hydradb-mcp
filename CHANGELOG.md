@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.11.4] - 2026-12-14
+
+### Added
+
+- `mcpName: "com.hydradb/mcp"` in `package.json`, so the Official MCP Registry
+  can confirm that this package belongs to the `com.hydradb/mcp` listing.
+
 ### Fixed
 
 - The stdio server starts with only `HYDRADB_API_KEY`. Before, it exited when
