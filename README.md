@@ -1,6 +1,6 @@
 # Hydra DB — MCP Server
 
-MCP (Model Context Protocol) server for [Hydra DB](https://hydradb.com), the state-of-the-art agentic memory. Provides tools for storing, recalling, and managing memories with knowledge-graph enriched context.
+MCP (Model Context Protocol) server for [Hydra DB](https://hydradb.com?utm_source=github&utm_medium=readme&utm_campaign=hydradb-mcp), the state-of-the-art agentic memory. Provides tools for storing, recalling, and managing memories with knowledge-graph enriched context.
 
 Run it two ways, same tools either way:
 
@@ -8,6 +8,16 @@ Run it two ways, same tools either way:
 - **Remote (HTTP)** — one hosted process behind a URL like `https://mcp.hydradb.com` that many clients point at, with nothing to install. See [**Remote / hosted server**](#remote--hosted-server).
 
 Upgrading from 1.9.x or older? See [Upgrading from 1.9.x or older](#upgrading-from-19x-or-older).
+
+## Set up with a coding agent
+
+The fastest way to set up HydraDB, with no account or API key first. Tell Claude Code, Codex, Cursor or another coding agent:
+
+```text
+Set up HydraDB in this project by following https://docs.hydradb.com/get-started/prompt.md
+```
+
+Or run the setup tool yourself with `npx -y @hydradb/setup@latest init --agent claude-code` (or `codex`, `cursor`, `vscode`, `gemini`, `generic`). It creates a database and a key for the project, and connects your agent. Sign in to your HydraDB account, or start without one on a claimable database and claim it later to keep it. It also adds this MCP server, so there is nothing else to install.
 
 ## Available Tools
 
@@ -97,7 +107,7 @@ for both completion links and defaults to `https://dashboard.hydradb.com`.
 
 ### Graph tools (Cypher)
 
-Hydra DB also runs **property graphs you model and own end to end**, queried in [Cypher](https://docs.hydradb.com/essentials/v2/graph-collections-byog). This is a different product surface from the memory and knowledge above, and nothing crosses between them: `hydradb_query` cannot see graph data, and `hydradb_graph_query` cannot see memories.
+Hydra DB also runs **property graphs you model and own end to end**, queried in [Cypher](https://docs.hydradb.com/essentials/v2/bring-your-own-graph?utm_source=github&utm_medium=readme&utm_campaign=hydradb-mcp). This is a different product surface from the memory and knowledge above, and nothing crosses between them: `hydradb_query` cannot see graph data, and `hydradb_graph_query` cannot see memories.
 
 | Tool | What it does |
 |---|---|
@@ -548,7 +558,13 @@ Checks whether ingested sources have finished indexing.
 
 ### Get Your Credentials
 
-1. Get your Hydra DB API Key from [Hydra DB](https://app.hydradb.com)
+No account yet? Run `npx -y @hydradb/setup@latest init -y --agent generic --claimable` in your project. It creates a
+claimable database and writes `HYDRADB_API_KEY` and `HYDRADB_DATABASE` to the project's env file. Claim the database
+later to keep it.
+
+With an account:
+
+1. Get your Hydra DB API Key from [Hydra DB](https://app.hydradb.com?utm_source=github&utm_medium=readme&utm_campaign=hydradb-mcp)
 2. Get your database name from the Hydra DB dashboard
 
 The client configs below start the server with `npx -y @hydradb/mcp@latest`.
@@ -562,7 +578,7 @@ and macOS, see [Troubleshooting](#troubleshooting) if the client cannot find
 | Variable             | Description                          | Default                   |
 | -------------------- | ------------------------------------ | ------------------------- |
 | `HYDRADB_API_KEY`    | Your Hydra DB API key                | *Required*                |
-| `HYDRADB_DATABASE`   | Your Hydra DB database (tenant scope) | *Required*                |
+| `HYDRADB_DATABASE`   | Your Hydra DB database (tenant scope) | None. Without it, tools that need a database take `database` or return an error. `hydradb_databases` and `hydradb_database_create` still work. |
 | `HYDRADB_COLLECTION` | Collection (sub-tenant) for partitioning | *none* — unset means the workspace's own collection; the model can also name one per call via `collection`/`collections` (see `hydradb_list_collections`) |
 | `HYDRADB_BASE_URL`   | Base URL override                    | `https://api.hydradb.com` |
 | `HYDRADB_LOG_LEVEL`  | Log level: DEBUG, INFO, WARN, ERROR  | `ERROR`                   |

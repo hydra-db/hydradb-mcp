@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The HTTP server's `401` without credentials also names the command that creates
+  a claimable database and a key with no account:
+  `npx -y @hydradb/setup@latest init -y --agent generic --claimable`.
+
+### Security
+
+- `cross-spawn` in the lockfile moves from 7.0.6 to 7.1.2, past
+  GHSA-ghv9-86vm-4v8m. It comes in through `@modelcontextprotocol/sdk`.
+
+## [1.11.4] - 2026-12-14
+
+### Added
+
+- `mcpName: "com.hydradb/mcp"` in `package.json`, so the Official MCP Registry
+  can confirm that this package belongs to the `com.hydradb/mcp` listing.
+
+### Fixed
+
+- The stdio server starts with only `HYDRADB_API_KEY`. Before, it exited when
+  `HYDRADB_DATABASE` was not set, so a new user could not call
+  `hydradb_databases` or `hydradb_database_create`. Tools that need a database
+  now take `database` or return a clear error, as on the hosted server.
+- A starter-credit refusal (HTTP 402 `PLAN_LIMITED`, `DAILY_READ_LIMIT` or
+  `DAILY_LIMIT`) now reads as one line: "Your HydraDB workspace is read-only
+  until you add a plan: <upgrade_url>" or "Daily <counter> limit reached
+  (<used>/<limit>); resets at <resets_at>". Connector tools no longer answer
+  a 402 with "review connector health and retry". A 402 was already never
+  retried.
+
 ## [1.11.3] - 2026-12-11
 
 ### Changed

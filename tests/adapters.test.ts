@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { HydraDB as SDK } from "@hydradb/sdk";
 
 import {
 	toAddMemoryResponse,

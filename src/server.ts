@@ -27,6 +27,7 @@ import {
 	hasEntries,
 	requireDatabase,
 	traceApiCalls,
+	tableAnswer,
 } from "./hydra/index.js";
 import type {
 	ApiTrace,
@@ -43,7 +44,7 @@ import type {
 } from "./hydra/index.js";
 import { logger } from "./logger.js";
 import type { ToolCall } from "./telemetry.js";
-import { type TableInspectionReports, recordTypeReportSchema, recordTypeSchema, renderTableQuery, tableExtractionSchema, tableQuerySchema } from "./record-type.js";
+import { type TableInspectionReports, recordTypeReportSchema, recordTypeSchema, renderTableQuery, tableExtractionSchema } from "./record-type.js";
 import { installToolListFilter } from "./tool-list.js";
 import { ALIAS_REPLACEMENTS, CONNECTOR_ENTRY_TOOL_NAMES, CONNECTOR_TOOL_NAMES, type DATABASE_TOOL_NAMES, DEPRECATED_TOOL_NAMES, TOOL_NAMES } from "./tool-names.js";
 import type { IngestItemOutcome, IngestOutcome, IngestRejectedItem, MemoryResultItem } from "./types.js";
@@ -231,8 +232,6 @@ function resultNoun(kind: QueryKind, count?: number): string {
 const MAX_FEEDBACK_CHARS = 8_000;
 
 const MAX_GROUND_TRUTH_ANSWER_CHARS = 8_000;
-
-const MAX_GROUND_TRUTH_SOURCE_IDS = 100;
 
 const MAX_GROUND_TRUTH_SOURCE_ID_CHARS = 256;
 
@@ -827,7 +826,7 @@ export function createHydraDBServer(
 		connectorConfig = config.connectors;
 		databaseTools = config.databaseTools;
 		logger.info(
-			`Hydra DB connected (database=${config.database}, collection=${config.collection})`,
+			`Hydra DB connected (database=${config.database || "(none)"}, collection=${config.collection})`,
 		);
 	}
 
@@ -1107,11 +1106,9 @@ export function createHydraDBServer(
 		// snake_case mirror to convert into.
 		const res = raw;
 
-		const table = tableQuerySchema.safeParse(
-			"tabular_data" in res ? res.tabular_data : "tabularData" in res ? res.tabularData : undefined,
-		);
+		const table = tableAnswer(res);
 
-		const tableText = table.success ? renderTableQuery(table.data) : "";
+		const tableText = table ? renderTableQuery(table) : "";
 
 		// The server can return more chunks than were asked for — a live call with
 		// max_results=10 came back with 15, and all 15 were rendered. Honour the
@@ -1121,8 +1118,8 @@ export function createHydraDBServer(
 		}
 
 		if (!res.chunks || res.chunks.length === 0) {
-			if (table.success) {
-				return queryResult(`${scopeText(resolvedScope)}\n\n${tableText}${feedbackLine}`, { tabular_data: table.data });
+			if (table) {
+				return queryResult(`${scopeText(resolvedScope)}\n\n${tableText}${feedbackLine}`, { tabular_data: table });
 			}
 			// Name WHERE nothing was found. "No results" is ambiguous the moment a
 			// database has more than one collection: a pinned collection can be the
@@ -1244,7 +1241,7 @@ export function createHydraDBServer(
 		const counts = { shown, total: scopedChunks.length, truncated: shown < scopedChunks.length };
 		const message = `Found ${shown} ${resultNoun(kind, shown)}:\n${scopeLine}\n\n${tableText ? `${tableText}\n\n` : ""}${contextStr}${legend}`;
 
-		return queryResult(message, table.success ? { sources, ...counts, tabular_data: table.data } : { sources, ...counts });
+		return queryResult(message, table ? { sources, ...counts, tabular_data: table } : { sources, ...counts });
 	}
 
 	/**
@@ -4168,6 +4165,10 @@ export function createHydraDBServer(
 			if (error.status === 401 || error.status === 403) {
 				throw new Error("HydraDB refused this connection's credentials for the request. Reconnecting the connector will not change that.");
 			}
+
+			// A billing refusal (402) is HydraDB's own text, never the provider's: pass it
+			// through, since "review connector health and retry" cannot fix it.
+			if (error.status === 402) throw new Error(error.message);
 
 			if (error.status === 404) {
 				throw new Error("The connector or resource was not found.");

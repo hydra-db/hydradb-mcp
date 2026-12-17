@@ -24,7 +24,6 @@
 import type { OAuthConfig } from "./oauth.js";
 import { resolveOAuthConfig } from "./oauth.js";
 import {
-	LEGACY_SHARED_COLLECTION,
 	type EnvSource,
 	type GraphConfig,
 	nonNegativeInt,
@@ -291,7 +290,9 @@ export function resolveRequestCredentials(
 			status: 401,
 			message:
 				"Missing Hydra DB credentials. Send `Authorization: Bearer <api-key>` " +
-				"(or the `X-HydraDB-Api-Key` header). Get a key at https://dashboard.hydradb.com.",
+				"(or the `X-HydraDB-Api-Key` header). No key yet? Run `npx -y @hydradb/setup@latest init -y " +
+				"--agent generic --claimable` in your project: it creates a claimable database and a key, with no " +
+				"account needed first. With an account, get a key at https://dashboard.hydradb.com/keys.",
 		};
 	}
 

@@ -6,7 +6,6 @@ import {
 	renderRecalledContext,
 	renderedChunkCount,
 } from "../src/context.js";
-import type { RecallResponse } from "../src/types.js";
 
 test("buildRecalledContext includes entity paths, graph relations and extra context", () => {
 	const response = {
