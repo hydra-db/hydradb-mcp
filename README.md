@@ -17,7 +17,7 @@ The fastest way to set up HydraDB, with no account or API key first. Tell Claude
 Set up HydraDB in this project by following https://docs.hydradb.com/get-started/prompt.md
 ```
 
-Or run the setup tool yourself with `npx -y @hydradb/setup@latest init --agent claude-code` (or `codex`, `cursor`, `vscode`, `gemini`, `generic`). It creates a database and a key for the project, and connects your agent. Sign in to your HydraDB account, or start without one on a temporary database and claim it later to keep it. It also adds this MCP server, so there is nothing else to install.
+Or run the setup tool yourself with `npx -y @hydradb/setup@latest init --agent claude-code` (or `codex`, `cursor`, `vscode`, `gemini`, `generic`). It creates a database and a key for the project, and connects your agent. Sign in to your HydraDB account, or start without one on a claimable database and claim it later to keep it. It also adds this MCP server, so there is nothing else to install.
 
 ## Available Tools
 
@@ -557,6 +557,12 @@ Checks whether ingested sources have finished indexing.
 ## Configuration
 
 ### Get Your Credentials
+
+No account yet? Run `npx -y @hydradb/setup@latest init -y --agent generic --claimable` in your project. It creates a
+claimable database and writes `HYDRADB_API_KEY` and `HYDRADB_DATABASE` to the project's env file. Claim the database
+later to keep it.
+
+With an account:
 
 1. Get your Hydra DB API Key from [Hydra DB](https://app.hydradb.com?utm_source=github&utm_medium=readme&utm_campaign=hydradb-mcp)
 2. Get your database name from the Hydra DB dashboard
