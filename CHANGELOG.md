@@ -42,16 +42,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The stdio server started with no API key now prints a setup choice, hosted
-  first, instead of "HYDRADB_API_KEY ... environment variable is required":
-  hosted HydraDB (with no account,
+- With no API key, the stdio server prints a setup choice, hosted first.
+  Before, it printed "HYDRADB_API_KEY ... environment variable is required".
+  Option 1 is hosted HydraDB. With no account,
   `npx -y @hydradb/setup@latest init -y --agent generic --claimable` makes a
-  claimable database; with an account, get a key at
-  https://dashboard.hydradb.com/keys; then start the server with
+  claimable database. With an account, get a key at
+  https://dashboard.hydradb.com/keys. Then start the server with
   `npx -y @hydradb/setup@0 mcp`, which reads the key that setup wrote, or set
-  `HYDRADB_API_KEY` and `HYDRADB_DATABASE`), or free local dev mode with
-  SelfGraph (`pip install "selfgraph[mcp]" && selfgraph install`). It still
-  exits 1 with nothing on stdout. Nothing changes when a key is set.
+  `HYDRADB_API_KEY` and `HYDRADB_DATABASE`. Option 2 is local dev mode with
+  SelfGraph (`pip install "selfgraph[mcp]" && selfgraph install`). The server
+  still exits 1 and writes nothing to stdout. Nothing changes when a key is
+  set.
 - Hosted tool-call analytics name the caller. Each `$mcp_tool_call` carries
   `workspace_id`, `user_id`, the public `api_key_id`, `$groups.workspace`,
   `is_internal`, `mcp_session_id` and HydraDB's `request_id`, read from the
