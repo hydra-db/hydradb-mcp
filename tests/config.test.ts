@@ -163,12 +163,8 @@ test("no API key throws the setup choice: hosted first, then local dev mode", ()
 	);
 	const lines = noApiKeyMessage().split("\n");
 	assert.ok(lines.indexOf("1. Hosted HydraDB (recommended):") < lines.indexOf("2. Local dev mode (free, no account):"));
-	assert.ok(!noApiKeyMessage().includes("no sign-up"), "nothing names the instant database before it ships");
-});
-
-test("the instant hosted setup, once set, is the first hosted step", () => {
-	const lines = noApiKeyMessage("hydradb claim").split("\n");
-	assert.equal(lines[lines.indexOf("1. Hosted HydraDB (recommended):") + 1], "   Start now, no sign-up: hydradb claim");
+	assert.ok(lines.includes("   No account: npx -y @hydradb/setup@latest init -y --agent generic --claimable"));
+	assert.ok(!noApiKeyMessage().includes("A later release"), "no promise of a command that is on hold");
 });
 
 test("timeout and retry overrides are read when set", () => {

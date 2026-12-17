@@ -70,25 +70,23 @@ const DEFAULT_GRAPH_COLLECTION = "default";
 // The host the dashboard is served from. app.hydradb.com only redirects here.
 const DEFAULT_DASHBOARD_URL = "https://dashboard.hydradb.com";
 
-// The no-sign-up hosted database is not live yet. When it ships, set this to
-// its command (one line) and it is printed as the first hosted step.
-const HOSTED_INSTANT_SETUP: string | null = null;
-
 /**
  * The setup choice for a stdio start with no API key: hosted first, then local.
  * Plain lines with exact commands, so an agent can finish setup without the
  * docs. The HydraDB CLI and the coding-agent plugins print the same options.
+ * This server reads only its own environment, not the env file that setup
+ * writes, so the last hosted line names the launcher that reads that file.
  */
-export function noApiKeyMessage(instantSetup = HOSTED_INSTANT_SETUP): string {
+export function noApiKeyMessage(): string {
 	return [
 		"No API key configured. Choose one option:",
 		"1. Hosted HydraDB (recommended):",
-		...(instantSetup ? [`   Start now, no sign-up: ${instantSetup}`] : []),
-		`   Get an API key: ${DEFAULT_DASHBOARD_URL}/keys`,
-		"   Then set HYDRADB_API_KEY and HYDRADB_DATABASE in this MCP server's env and restart it.",
+		"   No account: npx -y @hydradb/setup@latest init -y --agent generic --claimable",
+		`   With an account: get an API key at ${DEFAULT_DASHBOARD_URL}/keys`,
+		"   Then start this server with `npx -y @hydradb/setup@0 mcp` in the project folder (it reads the key " +
+			"that setup wrote), or set HYDRADB_API_KEY and HYDRADB_DATABASE in this MCP server's env and restart it.",
 		"2. Local dev mode (free, no account):",
 		'   pip install "selfgraph[mcp]" && selfgraph install',
-		"   A later release adds a command to move local data to hosted.",
 	].join("\n");
 }
 
