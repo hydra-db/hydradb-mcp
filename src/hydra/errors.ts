@@ -185,6 +185,7 @@ const refusalFields = z
 		used: scalar,
 		resets_at: scalar,
 		resetsAt: scalar,
+		claimable: z.boolean().optional().catch(undefined),
 	})
 	.optional()
 	.catch(undefined);
@@ -215,6 +216,8 @@ export function billingRefusal(status: number | undefined, envelope: RefusalEnve
 	if (code == null || !BILLING_CODES.has(code)) return undefined;
 
 	const details = error?.details;
+
+	if ((detail?.claimable ?? details?.claimable) === true) return undefined;
 
 	if (code === "PLAN_LIMITED") {
 		const url = detail?.upgrade_url ?? detail?.upgradeUrl ?? details?.upgrade_url ?? details?.upgradeUrl ?? DEFAULT_UPGRADE_URL;
