@@ -159,3 +159,96 @@ jobs:
                  "NPM_TOKEN's account has read-write on ${name}."
           fi
           exit 1
+
+  # Lists the release as com.hydradb/mcp in the official MCP Registry
+  # (https://registry.modelcontextprotocol.io).
+  #
+  # A separate job, because the publish job runs code from npm dependencies.
+  # The signing key can publish any server under hydradb.com, so it stays on a
+  # machine that never ran them.
+  mcp-registry:
+    name: List release in the MCP Registry
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # A release bumps package.json only, so the versions committed in
+      # server.json can be old. The listing must name the version npm has.
+      #
+      # The registry drops fields that are `false` (the schema default) when it
+      # stores a listing. `publish --skip-existing` then reports "different
+      # content" for the same file, so drop them here too.
+      - name: Set the release version in server.json
+        run: |
+          set -euo pipefail
+          version=$(jq -er .version package.json)
+          jq --arg v "${version}" '
+            .version = $v
+            | .packages[].version = $v
+            | walk(if type == "object" then with_entries(select(.value != false)) else . end)
+          ' server.json > "${RUNNER_TEMP}/server.json"
+
+      # Most pushes to main do not bump the version. Those stop here, before
+      # the job needs the key. Only a 404 means "not listed": any other answer
+      # fails the job, so a registry outage is not mistaken for a skip.
+      - name: Check whether this version is already listed
+        id: listing
+        run: |
+          set -euo pipefail
+          path=$(jq -er '"\(.name | @uri)/versions/\(.version | @uri)"' "${RUNNER_TEMP}/server.json")
+          status=$(curl --silent --show-error --retry 3 --max-time 30 \
+            --output /dev/null --write-out '%{http_code}' \
+            "https://registry.modelcontextprotocol.io/v0.1/servers/${path}")
+          case "${status}" in
+            200)
+              echo "::notice::${path} is already listed; nothing to publish."
+              echo "listed=true" >> "$GITHUB_OUTPUT"
+              ;;
+            404)
+              echo "listed=false" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::The MCP Registry answered ${status} for ${path}."
+              exit 1
+              ;;
+          esac
+
+      - name: Install mcp-publisher
+        if: steps.listing.outputs.listed == 'false'
+        env:
+          VERSION: v1.8.34
+          SHA256: 30151c42b54148b753b35822aad96b3c408455adbd253a88a41acf94b00a8692
+        run: |
+          set -euo pipefail
+          cd "${RUNNER_TEMP}"
+          curl --fail --silent --show-error --location --retry 3 --output mcp-publisher.tar.gz \
+            "https://github.com/modelcontextprotocol/registry/releases/download/${VERSION}/mcp-publisher_linux_amd64.tar.gz"
+          echo "${SHA256}  mcp-publisher.tar.gz" | sha256sum --check
+          tar xzf mcp-publisher.tar.gz mcp-publisher
+
+      # The key is the Ed25519 seed in hex. Its public half is the
+      # "v=MCPv1; k=ed25519" TXT record on hydradb.com.
+      - name: Publish the listing
+        if: steps.listing.outputs.listed == 'false'
+        env:
+          MCP_PRIVATE_KEY: ${{ secrets.MCP_REGISTRY_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${MCP_PRIVATE_KEY}" ]; then
+            echo "::error::The MCP_REGISTRY_PRIVATE_KEY secret is unset or empty." \
+                 "npm has this release, but the MCP Registry does not." \
+                 "Add the secret, then re-run this job."
+            exit 1
+          fi
+          cd "${RUNNER_TEMP}"
+          ./mcp-publisher wait-for-npm server.json
+          ./mcp-publisher login dns --domain hydradb.com
+          ./mcp-publisher publish --skip-existing server.json
