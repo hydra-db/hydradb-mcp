@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The HTTP server's `401` without credentials also names the command that creates
+  a claimable database and a key with no account:
+  `npx -y @hydradb/setup@latest init -y --agent generic --claimable`.
+
 ### Security
 
 - `cross-spawn` in the lockfile moves from 7.0.6 to 7.1.2, past

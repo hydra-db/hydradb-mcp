@@ -558,6 +558,12 @@ Checks whether ingested sources have finished indexing.
 
 ### Get Your Credentials
 
+No account yet? Run `npx -y @hydradb/setup@latest init -y --agent generic --claimable` in your project. It creates a
+claimable database and writes `HYDRADB_API_KEY` and `HYDRADB_DATABASE` to the project's env file. Claim the database
+later to keep it.
+
+With an account:
+
 1. Get your Hydra DB API Key from [Hydra DB](https://app.hydradb.com?utm_source=github&utm_medium=readme&utm_campaign=hydradb-mcp)
 2. Get your database name from the Hydra DB dashboard
 
