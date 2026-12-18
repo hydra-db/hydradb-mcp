@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { resolveConfig, resolveConnectorConfig, resolveDatabaseToolsConfig } from "../src/config.js";
+import {
+	noApiKeyMessage,
+	resolveConfig,
+	resolveConnectorConfig,
+	resolveDatabaseToolsConfig,
+} from "../src/config.js";
 import { LogLevel, resolveLogLevel } from "../src/logger.js";
 
 // A fresh warning sink per call keeps assertions isolated from the module-level
@@ -148,6 +153,18 @@ test("a key with no database starts with no default database, as on the hosted s
 	assert.equal(config.database, "");
 	assert.equal(config.graph.database, "");
 	assert.deepEqual(messages, []);
+});
+
+test("no API key throws the setup choice: hosted first, then local dev mode", () => {
+	const { warn } = collect();
+	assert.throws(
+		() => resolveConfig({}, warn),
+		(error: Error) => error.message === noApiKeyMessage() && error.message.startsWith("No API key configured."),
+	);
+	const lines = noApiKeyMessage().split("\n");
+	assert.ok(lines.indexOf("1. Hosted HydraDB (recommended):") < lines.indexOf("2. Local dev mode (free, no account):"));
+	assert.ok(lines.includes("   No account: npx -y @hydradb/setup@latest init -y --agent generic --claimable"));
+	assert.ok(!noApiKeyMessage().includes("A later release"), "no promise of a command that is on hold");
 });
 
 test("timeout and retry overrides are read when set", () => {
