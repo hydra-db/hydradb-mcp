@@ -164,6 +164,8 @@ test("no API key throws the setup choice: hosted first, then local dev mode", ()
 	const lines = noApiKeyMessage().split("\n");
 	assert.ok(lines.indexOf("1. Hosted HydraDB (recommended):") < lines.indexOf("2. Local dev mode (free, no account):"));
 	assert.ok(lines.includes("   No account: npx -y @hydradb/setup@latest init -y --agent generic --claimable"));
+	assert.ok(lines.includes("   The database is free for 30 days. Claim it to keep it."));
+	assert.ok(lines.includes('   pip install "selfgraph[mcp,kuzu]" && selfgraph install'));
 	assert.ok(!noApiKeyMessage().includes("A later release"), "no promise of a command that is on hold");
 });
 

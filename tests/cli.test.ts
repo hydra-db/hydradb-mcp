@@ -182,11 +182,12 @@ test("stdio with no API key prints the hosted-first setup choice and exits 1", a
 		"Error: No API key configured. Choose one option:",
 		"1. Hosted HydraDB (recommended):",
 		"No account: npx -y @hydradb/setup@latest init -y --agent generic --claimable",
+		"The database is free for 30 days. Claim it to keep it.",
 		"With an account: get an API key at https://dashboard.hydradb.com/keys",
 		"Then start this server with `npx -y @hydradb/setup@0 mcp` in the project folder (it reads the key " +
 			"that setup wrote), or set HYDRADB_API_KEY and HYDRADB_DATABASE in this MCP server's env and restart it.",
 		"2. Local dev mode (free, no account):",
-		'pip install "selfgraph[mcp]" && selfgraph install',
+		'pip install "selfgraph[mcp,kuzu]" && selfgraph install',
 	];
 
 	const at = order.map((want) => lines.indexOf(want));
