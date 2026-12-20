@@ -4065,6 +4065,7 @@ export function createHydraDBServer(
 				clientVersion: client?.version,
 				protocolVersion: header(headers, "mcp-protocol-version"),
 				userAgent: header(headers, "user-agent"),
+				answered: api.answered,
 				requestId: api.requestId,
 				account: api.account,
 			});
