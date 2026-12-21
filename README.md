@@ -662,14 +662,16 @@ Add this, then quit and restart Claude Desktop:
 }
 ```
 
-### Cursor & Windsurf
+### Cursor & Devin Desktop
 
-| Client   | Config file (macOS, Linux)            | Config file (Windows)                              |
-| -------- | ------------------------------------- | -------------------------------------------------- |
-| Cursor   | `~/.cursor/mcp.json`                  | `%USERPROFILE%\.cursor\mcp.json`                    |
-| Windsurf | `~/.codeium/windsurf/mcp_config.json` | `%USERPROFILE%\.codeium\windsurf\mcp_config.json` |
+Windsurf is now Devin Desktop.
 
-Cursor also reads `.cursor/mcp.json` in a project folder.
+| Client        | Config file (macOS, Linux)         | Config file (Windows)               | Project config            |
+| ------------- | ---------------------------------- | ----------------------------------- | ------------------------- |
+| Cursor        | `~/.cursor/mcp.json`               | `%USERPROFILE%\.cursor\mcp.json`    | `.cursor/mcp.json`        |
+| Devin Desktop | `~/.config/devin/mcp_config.json`  | `%APPDATA%\devin\mcp_config.json`   | `.devin/mcp_config.json`  |
+
+Use the project config to add the server to one project only. Do not commit a config file that holds your API key.
 
 ```json
 {
