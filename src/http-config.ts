@@ -17,14 +17,15 @@
  * reads it from the environment via {@link file://./config.ts}; a hosted server
  * cannot, because one env-configured key would make every user share one
  * account. So the header path is the substantive new surface, and it falls back
- * to the environment only to keep the single-tenant self-hosting story (set the
- * env, expose the port, done) working unchanged.
+ * to the environment only for a single-tenant self-host. A request that runs on
+ * that fallback stays in the operator's configured database.
  */
 
 import type { OAuthConfig } from "./oauth.js";
 import { resolveOAuthConfig } from "./oauth.js";
 import {
 	type EnvSource,
+	flag,
 	type GraphConfig,
 	nonNegativeInt,
 	positiveInt,
@@ -185,6 +186,8 @@ export interface RequestCredentials {
 	allowedDatabases?: string[];
 	/** Collections a per-call override may name; absent means any. */
 	allowedCollections?: string[];
+	/** The allowed lists above come from this server's environment, not from an OAuth grant. */
+	confinedByServer: boolean;
 	baseUrl?: string;
 	timeoutSeconds?: number;
 	maxRetries?: number;
@@ -239,8 +242,9 @@ function bearerToken(authorization: string | undefined): string | undefined {
  *     the request's own database, never the operator's `HYDRADB_GRAPH_DATABASE`.
  *   - When there is no key header, the request is unauthenticated and falls back
  *     entirely to the operator's env credentials — the single-tenant self-host
- *     case, identical to the stdio server. A hosted, multi-tenant process sets
- *     no tenant env, so such a request is refused (401).
+ *     case. Its tool calls may name only the operator's configured database (and
+ *     collection), unless HYDRADB_MCP_ALLOW_ALL_DATABASES is on. A hosted,
+ *     multi-tenant process sets no tenant env, so such a request is refused (401).
  *
  * Resolving field-by-field instead would let a caller's key pair with the
  * operator's database (or graph namespace), mixing two identities into one
@@ -334,6 +338,16 @@ export function resolveRequestCredentials(
 			? headerValue(headers, HEADER_COLLECTION)
 			: envCollection;
 
+	// Without a key of its own, a caller gets what the operator configured and no
+	// more: a `database` or `collection` argument is held to the same rule as the
+	// headers above. With no HYDRADB_DATABASE there is no configured limit to apply.
+	const confinedByServer =
+		!callerAuthenticated && database !== "" && !flag(env.HYDRADB_MCP_ALLOW_ALL_DATABASES, false);
+
+	const limits = confinedByServer
+		? { allowedDatabases: [database], allowedCollections: collection ? [collection] : undefined }
+		: identity;
+
 	// Operator-owned transport knobs. Same env vars, same parsing as resolveConfig.
 	const baseUrl = readEnv(env, "HYDRADB_BASE_URL", "HYDRA_DB_BASE_URL", noopWarn);
 	const timeoutSeconds = positiveInt(env.HYDRADB_TIMEOUT_SECONDS);
@@ -345,10 +359,11 @@ export function resolveRequestCredentials(
 			apiKey,
 			database,
 			...(collection ? { collection } : {}),
-			...(identity?.allowedDatabases ? { allowedDatabases: identity.allowedDatabases } : {}),
-			...(identity?.allowedCollections
-				? { allowedCollections: identity.allowedCollections }
+			...(limits?.allowedDatabases ? { allowedDatabases: limits.allowedDatabases } : {}),
+			...(limits?.allowedCollections
+				? { allowedCollections: limits.allowedCollections }
 				: {}),
+			confinedByServer,
 			...(baseUrl != null ? { baseUrl } : {}),
 			...(timeoutSeconds != null ? { timeoutSeconds } : {}),
 			...(maxRetries != null ? { maxRetries } : {}),

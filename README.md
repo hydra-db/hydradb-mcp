@@ -831,19 +831,42 @@ number of independent users. The headers a request may send:
 \* Unless the server was started with `HYDRADB_API_KEY` / `HYDRADB_DATABASE` in
 its environment (single-tenant self-host, below), in which case a request may
 omit them and fall back to the server's own credentials. A request with no key
-and no server-side key is refused with `401`.
+can use only the database (and collection) that the server is configured with,
+see [Requests with no key](#requests-with-no-key). A request with no key and no
+server-side key is refused with `401`.
 
 A connection with a key but no database works: `hydradb_databases`,
 `hydradb_database_create` and the connector tools need no database, so a new
 user can find or make one first. A tool that needs a database and gets no
 `database` argument fails with an error that says to call `hydradb_databases` or
-`hydradb_database_create` and then pass `database`. The key alone decides which
-org's databases a call can reach; the header only picks a default.
+`hydradb_database_create` and then pass `database`. For a request that sends a
+key, the key alone decides which org's databases a call can reach; the header
+only picks a default.
 
 Every tool additionally accepts optional `database` and `collection` parameters
 directly in its arguments (e.g. `hydradb_query` with `{"query": "...", "database": "tenant_b"}`),
 allowing multi-tenant agents to switch tenant scope per tool call while falling
 back to the session defaults when omitted.
+
+#### Requests with no key
+
+On a single-tenant server, a request with no key runs under the server's own
+key. When `HYDRADB_DATABASE` is set, such a request can use only that database:
+
+- A tool call that names another `database` is refused, and
+  `hydradb_databases` lists only the configured one.
+- When `HYDRADB_COLLECTION` is also set, a call that names another collection is
+  refused too. So are the actions on a whole database: create it, change its
+  metadata schema, or drop its graph data.
+- The graph tools can also use `HYDRADB_GRAPH_DATABASE` and
+  `HYDRADB_GRAPH_COLLECTION`.
+- The connector tools show only connectors that write to the configured database
+  (and collection), and cannot change them.
+
+A caller that sends its own key has none of these limits. To let requests with
+no key use every database that the server's key can reach, set
+`HYDRADB_MCP_ALLOW_ALL_DATABASES=1`. Without `HYDRADB_DATABASE`, there is no
+limit.
 
 `Base URL`, request timeout and retry count are
 **operator** settings read from the server's environment and are never taken
@@ -993,6 +1016,7 @@ also apply — as the single-tenant default and as operator settings.
 | --- | --- | --- |
 | `PORT` | Port to listen on | `8080` |
 | `BIND_ADDRESS` | Interface to bind (`0.0.0.0` to accept off-host) | `127.0.0.1` |
+| `HYDRADB_MCP_ALLOW_ALL_DATABASES` | `1` lets a [request with no key](#requests-with-no-key) use every database and collection that the server's key can reach | *off* |
 | `ALLOWED_HOSTS` | Extra `Host` headers to accept (comma-separated hosts, not URLs; add the port when clients send one). `localhost`, `127.0.0.1` and `[::1]` are always allowed, with no port or with `PORT` | *(loopback only)* |
 | `ALLOWED_ORIGINS` | CORS origins for browser clients (comma-separated; `*` allows any) | *(none)* |
 | `TRUST_PROXY` | Express `trust proxy` when behind a reverse proxy: a hop count, `true`, or a subnet preset (`loopback`) | *off* |

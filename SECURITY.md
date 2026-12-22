@@ -55,6 +55,10 @@ use by default and must be widened deliberately before it is exposed publicly:
   `HYDRADB_API_KEY` in the environment of a shared, publicly reachable process —
   that key would back every anonymous request. Leave it unset so each caller
   must authenticate with its own key.
+- **Set `HYDRADB_DATABASE` on a single-tenant server.** A request with no key then
+  stays in that database, and in `HYDRADB_COLLECTION` when it is set. Without
+  `HYDRADB_DATABASE`, or with `HYDRADB_MCP_ALLOW_ALL_DATABASES=1`, it can use every
+  database that the server's key can reach.
 
 ## Supported Versions
 

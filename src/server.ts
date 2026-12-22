@@ -23,6 +23,7 @@ import {
 	HydraDB,
 	HydraWrapperError,
 	markDeadline,
+	ScopeNotAllowedError,
 	assertCollectionAllowed,
 	assertDatabaseAllowed,
 	hasEntries,
@@ -414,6 +415,12 @@ export function legacyToolsEnabled(env: NodeJS.ProcessEnv = process.env): boolea
 export function __resetAliasWarnings() {
 	warnedAliases.clear();
 }
+
+/** Why a request with no API key is confined, for the agent that reads it. */
+const SERVER_CONFINEMENT =
+	"The request has no API key, so this server allows only the database and collection it is " +
+	"configured with. To use another one, send your own API key in the `Authorization` header, or " +
+	"the person who runs this server can set HYDRADB_MCP_ALLOW_ALL_DATABASES=1.";
 
 export interface ServerOptions {
 	/**
@@ -3339,7 +3346,7 @@ export function createHydraDBServer(
 
 		const note = confined
 			? "\nThis connection is confined to the database(s) above; any other name is refused. " +
-				"The user chose this when approving the connection."
+				(hydra.confinedByServer ? SERVER_CONFINEMENT : "The user chose this when approving the connection.")
 			: `${missingDefault}\nPass \`database\` on any tool to work in another one.`;
 
 		return structuredResult(
@@ -3579,6 +3586,16 @@ export function createHydraDBServer(
 	 * rejecting locally names it, where the remote failure is a bare 400.
 	 */
 	/**
+	 * Whether `name` is the graph database or collection the operator configured
+	 * for requests with no API key. It can differ from the memory one, and it is
+	 * allowed for the graph tools only. An OAuth grant never gets this: there the
+	 * graph collection can be a server default that the user did not approve.
+	 */
+	function isServerGraphDefault(name: string, configured: string): boolean {
+		return hydra.confinedByServer && name === configured;
+	}
+
+	/**
 	 * The graph database a call runs against, checked against the connection's
 	 * allowed set. The graph client does not go through the context client's
 	 * scope(), so the same rule is applied here for every graph tool.
@@ -3586,7 +3603,7 @@ export function createHydraDBServer(
 	function graphDatabase(override?: string): string {
 		const database = requireDatabase(override, graphConfig.database);
 
-		if (database !== hydra.database) {
+		if (database !== hydra.database && !isServerGraphDefault(database, graphConfig.database)) {
 			assertDatabaseAllowed(database, hydra.allowedDatabases);
 		}
 
@@ -3614,7 +3631,8 @@ export function createHydraDBServer(
 	 * it rather than let an unanswerable check read as approval.
 	 */
 	function assertDestructiveScopeExists(action: string): void {
-		if (!hydra.allowedDatabases) return;
+		// With no API key the operator's configured database is itself the boundary.
+		if (!hydra.allowedDatabases || hydra.confinedByServer) return;
 
 		if (hydra.allowedCollections || hydra.collection) return;
 		throw new Error(
@@ -3630,7 +3648,11 @@ export function createHydraDBServer(
 	function graphCollection(override?: string): string {
 		const collection = override?.trim() || graphConfig.collection;
 
-		if (collection && collection !== hydra.collection) {
+		if (
+			collection &&
+			collection !== hydra.collection &&
+			!isServerGraphDefault(collection, graphConfig.collection)
+		) {
 			assertCollectionAllowed(collection, hydra.allowedCollections);
 		}
 
@@ -3874,7 +3896,7 @@ export function createHydraDBServer(
 			// place an unchecked collection would be irreversible.
 			if (collection !== hydra.collection) {
 				assertDestructiveScopeExists("drop_collection");
-				assertCollectionAllowed(collection, hydra.allowedCollections);
+				graphCollection(collection);
 			}
 
 			await hydra.graph.dropCollection({ database, collection }, { signal });
@@ -4098,7 +4120,18 @@ export function createHydraDBServer(
 		} catch (err) {
 			// A new error, not the caught one: some errors (ZodError) define
 			// `message` as a getter, and assigning to it throws over the real one.
-			throw new Error(restHintsToTools(hydra.redact(err instanceof Error ? err.message : String(err))));
+			const message = err instanceof Error ? err.message : String(err);
+
+			throw new Error(
+				restHintsToTools(
+					hydra.redact(
+						// The error's own text tells the user to approve a wider OAuth grant.
+						hydra.confinedByServer && err instanceof ScopeNotAllowedError
+							? `This connection cannot use ${err.kind} "${err.requested}". ${SERVER_CONFINEMENT}`
+							: message,
+					),
+				),
+			);
 		}
 
 		if (!result.isError) return result;

@@ -457,6 +457,7 @@ export function createHttpApp(config: HttpServerConfig, telemetry?: Telemetry): 
 				...(creds.allowedCollections
 					? { allowedCollections: creds.allowedCollections }
 					: {}),
+				confinedByServer: creds.confinedByServer,
 				...(creds.baseUrl != null ? { baseUrl: creds.baseUrl } : {}),
 				...(creds.timeoutSeconds != null
 					? { timeoutSeconds: creds.timeoutSeconds }

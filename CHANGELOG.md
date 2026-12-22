@@ -39,6 +39,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- On an HTTP server that holds an API key (single-tenant), a request with no key
+  can now use only `HYDRADB_DATABASE`, and only `HYDRADB_COLLECTION` when that is
+  set. Before, the `database` and `collection` arguments of a tool could name any
+  other one. Such a request also can no longer change connectors. A caller that
+  sends its own key, the hosted server and stdio do not change. To restore the
+  old behavior, set `HYDRADB_MCP_ALLOW_ALL_DATABASES=1`.
 - `cross-spawn` in the lockfile moves from 7.0.6 to 7.1.2, past
   GHSA-ghv9-86vm-4v8m. It comes in through `@modelcontextprotocol/sdk`.
 

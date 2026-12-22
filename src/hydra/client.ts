@@ -347,6 +347,11 @@ export interface HydraConfig {
 	allowedDatabases?: string[];
 	/** Collections a per-call `collection` override may name. Absent means any. */
 	allowedCollections?: string[];
+	/**
+	 * The two lists come from the HTTP server's own environment, for a request
+	 * with no API key, and not from an OAuth grant.
+	 */
+	confinedByServer?: boolean;
 	/** Optional base URL override; defaults to the SDK's environment. */
 	baseUrl?: string;
 	/**
@@ -2241,6 +2246,8 @@ export class HydraDB {
 	readonly allowedDatabases?: readonly string[];
 	/** Collections a per-call override may name; undefined means any. */
 	readonly allowedCollections?: readonly string[];
+	/** The limits above are the HTTP server's own, for a request with no API key. */
+	readonly confinedByServer: boolean;
 	/** The default collection every unscoped call uses. */
 	readonly collection?: string;
 	/**
@@ -2278,6 +2285,7 @@ export class HydraDB {
 		this.collection = config.collection;
 		this.allowedDatabases = config.allowedDatabases;
 		this.allowedCollections = config.allowedCollections;
+		this.confinedByServer = config.confinedByServer ?? false;
 
 		const raw =
 			rawOverride ??
