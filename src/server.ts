@@ -3315,20 +3315,21 @@ export function createHydraDBServer(
 	async function runDatabases(signal?: AbortSignal): Promise<ToolResult> {
 		const defaultDatabase = hydra.database;
 		let databases: string[];
-		let confined = false;
+		const allowed = hydra.allowedDatabases;
+		const confined = allowed != null;
 
-		if (hydra.allowedDatabases) {
-			databases = [...hydra.allowedDatabases];
-			confined = true;
+		if (allowed && !hydra.confinedByServer) {
+			databases = [...allowed];
+
+			// A user approved this connection's default, so it belongs in the list.
+			if (defaultDatabase && !databases.includes(defaultDatabase)) databases.unshift(defaultDatabase);
 		} else {
+			// The list is the API's, and a default it does not name is reported as
+			// missing rather than listed as if it existed. The operator's database
+			// is only a name in the environment, so it is checked here too.
 			const listed = await hydra.databases.list({ signal });
-			databases = (listed.databases ?? listed.tenantIds ?? []).filter(Boolean);
+			databases = (listed.databases ?? listed.tenantIds ?? []).filter((d) => d && (!allowed || allowed.includes(d)));
 		}
-
-		// A confined connection may always use its default, so it belongs in the
-		// list. Otherwise the list is the API's, and a default it does not name
-		// is reported as missing rather than listed as if it existed.
-		if (confined && defaultDatabase && !databases.includes(defaultDatabase)) databases.unshift(defaultDatabase);
 
 		const lines = databases.map(
 			(d) => `  - ${d}${d === defaultDatabase ? "  (default for this connection)" : ""}`,
@@ -3345,8 +3346,10 @@ export function createHydraDBServer(
 					"it does not exist, or this key cannot reach it.";
 
 		const note = confined
-			? "\nThis connection is confined to the database(s) above; any other name is refused. " +
-				(hydra.confinedByServer ? SERVER_CONFINEMENT : "The user chose this when approving the connection.")
+			? hydra.confinedByServer
+				? `${missingDefault}\n${SERVER_CONFINEMENT}`
+				: "\nThis connection is confined to the database(s) above; any other name is refused. " +
+					"The user chose this when approving the connection."
 			: `${missingDefault}\nPass \`database\` on any tool to work in another one.`;
 
 		return structuredResult(

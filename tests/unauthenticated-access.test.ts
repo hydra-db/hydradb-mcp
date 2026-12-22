@@ -248,6 +248,30 @@ test("the configured graph scope works with no key, for the graph tools only", a
 	}
 });
 
+test("with a collection and no graph collection, graph tools stay in that collection", async (t) => {
+	const { callTool } = await start(t, { ...SERVER_ENV, HYDRADB_COLLECTION: "own-col" });
+	const { calls, text } = await callTool("hydradb_graph_query", { query: "RETURN 1" });
+	assert.ok(calls.some((call) => call.text.includes("own-col")), text);
+
+	for (const [name, args] of [
+		["hydradb_graph_query", { query: "RETURN 1", collection: "default" }],
+		["hydradb_graph_admin", { action: "drop_collection", collection: "default" }],
+	] as const) {
+		const refused = await callTool(name, args);
+		assert.match(refused.text, /cannot use collection "default"/);
+		assert.deepEqual(refused.calls, []);
+	}
+});
+
+test("a configured database that does not exist is reported, and no other name is shown", async (t) => {
+	const { callTool } = await start(t, { ...SERVER_ENV, HYDRADB_DATABASE: "own-dbb" });
+	const { result, text } = await callTool("hydradb_databases", {});
+
+	assert.deepEqual(result.structuredContent?.databases, []);
+	assert.match(text, /"own-dbb", is not among them/);
+	assert.doesNotMatch(text, /other-db/);
+});
+
 test("HYDRADB_MCP_ALLOW_ALL_DATABASES=1 lets a caller with no key name any database", async (t) => {
 	const { callTool } = await start(t, { ...SERVER_ENV, HYDRADB_MCP_ALLOW_ALL_DATABASES: "1" });
 	const { calls } = await callTool("hydradb_list", { kind: "memory", database: "other-db" });

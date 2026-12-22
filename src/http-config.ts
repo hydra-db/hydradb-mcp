@@ -406,6 +406,7 @@ export function resolveRequestCredentials(
 				database,
 				callerAuthenticated,
 				identity,
+				confinedByServer ? collection : undefined,
 			),
 		},
 	};
@@ -431,6 +432,8 @@ function resolveRequestGraphConfig(
 	database: string,
 	callerAuthenticated: boolean,
 	identity?: ResolvedIdentity,
+	/** The one collection that a request with no key may use, when the operator set one. */
+	onlyCollection?: string,
 ): GraphConfig {
 	// For a caller-authenticated request the fallback database is the request's
 	// own, so `resolveGraphConfig`'s env default is deliberately not consulted.
@@ -447,12 +450,14 @@ function resolveRequestGraphConfig(
 		// tenant, so inheriting it would run one user's graph calls somewhere
 		// they never approved and everyone else can reach.
 		// For an unauthenticated request, client headers are ignored and the
-		// operator's graph collection is strictly enforced.
+		// operator's graph collection is strictly enforced. When the operator set
+		// a collection and no graph collection, graph calls stay in that one: the
+		// built-in default is not a collection that the operator chose.
 		collection:
 			identity?.collection ??
 			(callerAuthenticated
 				? (headerValue(headers, HEADER_GRAPH_COLLECTION) ?? base.collection)
-				: base.collection),
+				: env.HYDRADB_GRAPH_COLLECTION?.trim() || onlyCollection || base.collection),
 	};
 }
 

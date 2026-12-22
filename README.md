@@ -859,7 +859,9 @@ key. When `HYDRADB_DATABASE` is set, such a request can use only that database:
   refused too. So are the actions on a whole database: create it, change its
   metadata schema, or drop its graph data.
 - The graph tools can also use `HYDRADB_GRAPH_DATABASE` and
-  `HYDRADB_GRAPH_COLLECTION`.
+  `HYDRADB_GRAPH_COLLECTION`. When only `HYDRADB_COLLECTION` is set, they use
+  that collection. To keep the graph collection `default`, set
+  `HYDRADB_GRAPH_COLLECTION=default`.
 - The connector tools show only connectors that write to the configured database
   (and collection), and cannot change them.
 
