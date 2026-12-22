@@ -503,10 +503,13 @@ it — for one item, or for the whole collection when `id` is omitted
 |-----------|------|----------|-------------|
 | `id` | string | No | The item to read, from `hydradb_query` or `hydradb_list`. Omit for the whole collection |
 | `kind` | string | No | `knowledge` (default) or `memory` — the two graphs are separate |
-| `limit` | number | No | Relations per call (default 50, max 200) |
+| `limit` | number | No | Entity pairs per call (default 50, max 200). Every relation of a pair is returned |
 | `cursor` | number | No | The `next_cursor` of the previous call, to read the next page |
 | `acl` | array | No | Principals to answer as; only relations from sources they may see are returned |
 | `database`, `collection` | string | No | Scope overrides |
+
+Two entities can have more than one relation. Each relation is its own row, in the
+API's order, so `shown` can be larger than `limit`.
 
 `structuredContent` carries each relation as `{from, from_type, predicate, to,
 to_type, evidence, chunk_id}`, plus `has_more`, `next_cursor` and ready-made

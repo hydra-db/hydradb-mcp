@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `hydradb_relations` returns every relation between two entities. Before, it
+  showed only the first one of each entity pair and still said "That is all of
+  them." `shown` now counts relations. `limit` counts entity pairs, as in the
+  API, so a page can hold more relations than `limit`.
 - A line break in a title, a metadata value or a relation no longer starts a new
   line in the text of `hydradb_query`, `hydradb_list`, `hydradb_relations` and
   `hydradb_subgraph`. It is shown as a space.

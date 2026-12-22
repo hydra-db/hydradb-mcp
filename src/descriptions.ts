@@ -240,7 +240,8 @@ const PARAM = {
 		"and when that has nothing for the id it reads the memory graph and says so. Without " +
 		"an id, unset reads the knowledge graph only; pass 'memory' for the memory graph.",
 	relations_limit:
-		"How many relations to return (1-200, default 50). The result says when more exist " +
+		"How many entity pairs to read (1-200, default 50). Every relation of a pair is returned, " +
+		"so there can be more relations than this. The result says when more exist " +
 		"and which `cursor` reads the next page.",
 	relations_cursor:
 		"Where to continue from: the `next_cursor` the previous call returned. Omit it for the first page.",
@@ -436,7 +437,7 @@ const RELATIONS_BODY = `Read the knowledge-graph relations Hydra DB extracted fr
 
 Use it to see what the graph knows about a document or a collection as a whole. For "what do you know about X", use hydradb_query instead — it already attaches the relevant graph paths to its results. For the items connected to one item (its thread, replies, links), use hydradb_subgraph.
 
-Results are paged, newest first. Follow \`next_args\` (or pass \`next_cursor\` as \`cursor\`) while \`has_more\` is true. \`truncated\` true with \`has_more\` false means more relations exist but the server gave no cursor, so the list stops there; the text says what can still help (a larger \`limit\`, or an \`id\` to narrow). Relations with the same timestamp are always on one page, so a page can hold more than \`limit\`. An item with no extracted relations returns an empty list, not an error.
+Results are paged, newest first. Follow \`next_args\` (or pass \`next_cursor\` as \`cursor\`) while \`has_more\` is true. \`truncated\` true with \`has_more\` false means more relations exist but the server gave no cursor, so the list stops there; the text says what can still help (a larger \`limit\`, or an \`id\` to narrow). Two entities can have more than one relation; each is its own row. \`limit\` counts entity pairs, and relations with the same timestamp are always on one page, so a page can hold more than \`limit\` relations. An item with no extracted relations returns an empty list, not an error.
 
 Read-only; never changes anything.`;
 

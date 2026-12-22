@@ -2366,7 +2366,7 @@ export function createHydraDBServer(
 			let pageLimit = limit;
 			let page = await read(kind, pageLimit);
 
-			while (page.is_truncated && page.next_cursor == null && page.relations.length >= pageLimit && pageLimit < RELATIONS_MAX_LIMIT) {
+			while (page.is_truncated && page.next_cursor == null && page.pair_count >= pageLimit && pageLimit < RELATIONS_MAX_LIMIT) {
 				pageLimit = Math.min(pageLimit * 4, RELATIONS_MAX_LIMIT);
 				page = await read(kind, pageLimit);
 			}
@@ -2486,13 +2486,15 @@ export function createHydraDBServer(
 				(r.evidence ? `\n   “${oneLine(r.evidence)}”` : ""),
 		);
 
-		// A page holds every relation that shares its oldest timestamp, so it
-		// can be longer than `limit`.
-		const tied = relations.length > limit
+		// Why a page can be longer than `limit`: it holds every entity pair that
+		// shares its oldest timestamp, and every relation of each pair.
+		const overLimit = res.pair_count > limit
 			? `This page has more than limit=${limit} relations: relations with the same timestamp are always on the same page. `
-			: "";
+			: relations.length > limit
+				? `This page has more than limit=${limit} relations because \`limit\` counts entity pairs, and every relation of a pair is shown. `
+				: "";
 
-		const tail = tied + (res.is_truncated ? continuation : "That is all of them.");
+		const tail = overLimit + (res.is_truncated ? continuation : "That is all of them.");
 
 		return structuredResult(
 			`${relations.length} relation${relations.length === 1 ? "" : "s"} for ${subject}:\n${scopeText(resolvedScope)}${graphNote}\n\n` +

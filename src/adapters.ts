@@ -299,17 +299,18 @@ export interface RelationEnd {
 export interface RelationItem {
 	source: RelationEnd;
 	target: RelationEnd;
-	/** canonical_predicate, else raw_predicate, of the first evidence entry. */
+	/** canonical_predicate, else raw_predicate. */
 	predicate: string | null;
 	/** The passage that evidences it, verbatim from the source. */
 	context: string | null;
 	chunk_id: string | null;
-	/** How many evidence entries back this triplet. */
-	evidence_count: number;
 }
 
 export interface RelationList {
+	/** One item for each relation: two entities can have more than one. */
 	relations: RelationItem[];
+	/** Entity pairs on the page. The API's `limit` counts these, not relations. */
+	pair_count: number;
 	structural_count: number;
 	structural_truncated: boolean;
 	is_truncated: boolean;
@@ -369,7 +370,8 @@ function relationEnd(record: z.infer<typeof relationEndRecord> | undefined): Rel
 }
 
 /**
- * SDK relations result → triplets. A body that is not a relations response
+ * SDK relations result → one item for each relation, in the API's order. The
+ * API groups them by entity pair. A body that is not a relations response
  * throws: a proxy's error page must not read as "no relations".
  */
 export function toRelationList(data: SDK.GraphGraphRelationsResponse): RelationList {
@@ -381,23 +383,27 @@ export function toRelationList(data: SDK.GraphGraphRelationsResponse): RelationL
 
 	const d = parsed.data;
 
-	const relations = (d.relations ?? []).map((triplet) => {
-		const evidence = triplet.relations ?? [];
-		const first = evidence[0];
+	const pairs = d.relations ?? [];
 
-		return {
-			source: relationEnd(triplet.source),
-			target: relationEnd(triplet.target),
-			predicate:
-				first?.canonical_predicate ?? first?.canonicalPredicate ?? first?.raw_predicate ?? first?.rawPredicate ?? null,
-			context: first?.context || null,
-			chunk_id: triplet.chunk_id || triplet.chunkId || first?.chunk_id || first?.chunkId || null,
-			evidence_count: evidence.length,
-		};
+	const relations = pairs.flatMap((pair) => {
+		const source = relationEnd(pair.source);
+		const target = relationEnd(pair.target);
+		// A pair sent with no relation still says that the two are connected.
+		const entries = pair.relations?.length ? pair.relations : [{}];
+
+		return entries.map((r: z.infer<typeof relationEvidenceRecord>, i) => ({
+			source,
+			target,
+			predicate: r.canonical_predicate ?? r.canonicalPredicate ?? r.raw_predicate ?? r.rawPredicate ?? null,
+			context: r.context || null,
+			// The pair's own chunk is the chunk of its first relation only.
+			chunk_id: r.chunk_id || r.chunkId || (i === 0 && (pair.chunk_id || pair.chunkId)) || null,
+		}));
 	});
 
 	return {
 		relations,
+		pair_count: pairs.length,
 		structural_count: (d.auxiliary_relations ?? d.auxiliaryRelations ?? []).length,
 		structural_truncated: (d.auxiliary_truncated ?? d.auxiliaryTruncated) === true,
 		is_truncated: (d.is_truncated ?? d.isTruncated) === true,
