@@ -844,6 +844,8 @@ Confirm with the user before deleting a collection they did not name. Take the c
 			"`queued` and `processing` are not searchable yet. `graph_creation` IS " +
 			"searchable: hydradb_query finds the item, and only its graph relations are " +
 			"still being built. `completed` and `errored` are final. " +
+			"These describe document indexing, not graph persistence. Only graph_indexing_status " +
+			"`committed` confirms that graph facts were written; missing or other graph states do not. " +
 			"Use this after ingesting when you need to confirm the write landed — " +
 			"an empty hydradb_query result shortly after an ingest usually means " +
 			"'still indexing', not 'the save failed'.",

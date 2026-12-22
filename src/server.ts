@@ -2979,7 +2979,14 @@ export function createHydraDBServer(
 			collection: args.collection,
 		}, { signal });
 
-		const statuses = res.statuses ?? [];
+		const graphStatus = z.object({
+			graphIndexingStatus: z.string().optional().catch(undefined),
+			graph_indexing_status: z.string().optional().catch(undefined),
+		}).transform((row) => row.graphIndexingStatus ?? row.graph_indexing_status);
+		const statuses = (res.statuses ?? []).map((row) => ({
+			...row,
+			graphIndexingStatus: graphStatus.parse(row),
+		}));
 
 		if (statuses.length === 0) {
 			return textResult(
@@ -2995,7 +3002,11 @@ export function createHydraDBServer(
 				? ` — ${briefly(s.errorMessage)}${s.errorCode ? ` [${s.errorCode}]` : ""}`
 				: "";
 
-			return `  - ${s.id ?? "(unknown id)"}: ${state}${reason}`;
+			const graph = s.graphIndexingStatus != null
+				? ` — graph: ${s.graphIndexingStatus}`
+				: state === "completed" ? " — graph: unavailable" : "";
+
+			return `  - ${s.id ?? "(unknown id)"}: ${state}${graph}${reason}`;
 		});
 
 		// `completed` and `errored` are the API's final indexing statuses; a
@@ -3033,14 +3044,19 @@ export function createHydraDBServer(
 
 		// The two states a caller decides on, per id: can it query yet, and is
 		// the graph done. `errored` is neither.
-		return structuredResult(`Indexing status:\n${lines.join("\n")}${note}`, {
-			statuses: statuses.map((s) => ({
-				id: s.id ?? null,
-				status: s.indexingStatus ?? null,
-				searchable: ["graph_creation", "completed"].includes(statusOf(s)),
-				graph_complete: statusOf(s) === "completed",
-			})),
-		});
+		return structuredResult(
+			`Indexing status:\n${lines.join("\n")}${note}\n\n` +
+			"Document indexing and graph persistence are independent. Only committed confirms that graph facts were written.",
+			{
+				statuses: statuses.map((s) => ({
+					id: s.id ?? null,
+					status: s.indexingStatus ?? null,
+					searchable: ["graph_creation", "completed"].includes(statusOf(s)),
+					graph_complete: statusOf(s) === "completed" && s.graphIndexingStatus === "committed",
+					...(s.graphIndexingStatus != null ? { graph_indexing_status: s.graphIndexingStatus } : {}),
+				})),
+			},
+		);
 	}
 
 	/**

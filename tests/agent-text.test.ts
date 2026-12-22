@@ -283,7 +283,7 @@ test("hydradb_status says graph_creation is searchable and only processing is no
 	assert.deepEqual(structured.statuses, [
 		{ id: "a", status: "processing", searchable: false, graph_complete: false },
 		{ id: "b", status: "graph_creation", searchable: true, graph_complete: false },
-		{ id: "c", status: "completed", searchable: true, graph_complete: true },
+		{ id: "c", status: "completed", searchable: true, graph_complete: false },
 	]);
 });
 
