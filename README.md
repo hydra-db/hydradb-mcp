@@ -262,6 +262,13 @@ tools never inherit a previous call's scope. With multiple collections, an ID
 alone is not enough: use the collection attached to that source. If it is missing,
 resolve the collection before inspecting. Explicit scope is never widened.
 
+Stored text is printed unchanged between two marker lines, `<<<source TOKEN` and
+`TOKEN>>>`. The token is random and new for each answer. The lines outside the
+markers hold the result headers, ids, scores and sources. A line break in a
+title, a metadata value or a relation is shown as a space. With
+`response_format: "markdown"`, one pair of markers holds the full Markdown text,
+so the results inside it are not marked one by one.
+
 ### **hydradb_ingest**
 
 Saves information so it outlives the session. Provide **exactly one** of `text`,

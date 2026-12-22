@@ -12,6 +12,7 @@ import type { ConnectorConfig, DatabaseToolsConfig, GraphConfig } from "./config
 import { type ConnectorToolResponse, ConnectorTools } from "./connectors.js";
 import { chunkKind, renderRecalledContext } from "./context.js";
 import { restHintsToTools } from "./rest-hints.js";
+import { cut, oneLine, storedTextMarkers } from "./stored-text.js";
 import { COLLECTION_PATTERN, MAX_BODY_BYTES, renderRows } from "./cypher.js";
 import { extname } from "node:path";
 
@@ -1084,16 +1085,16 @@ export function createHydraDBServer(
 			const note = (showing: number) =>
 				`\n\n(truncated: ${markdown.length} characters, showing ${showing})`;
 
-			const framing =
-				`${scopeText(resolvedScope)}\n\n`.length + feedback.length + warning.length;
+			const stored = storedTextMarkers();
+			const intro = `${scopeText(resolvedScope)}\n${stored.note}\n\n`;
+			const framing = intro.length + stored.wrap("").length + feedback.length + warning.length;
 
 			const budget = Math.max(QUERY_CHAR_BUDGET - framing - note(QUERY_CHAR_BUDGET).length, 0);
 
-			const shown = markdown.length > budget
-				? `${markdown.slice(0, budget)}${note(budget)}`
-				: markdown;
+			const shown = cut(markdown, budget);
+			const cutNote = shown.length < markdown.length ? note(shown.length) : "";
 
-			return queryResult(`${scopeText(resolvedScope)}\n\n${shown}${feedback}`);
+			return queryResult(`${intro}${stored.wrap(shown)}${cutNote}${feedback}`);
 		}
 
 		const raw = await send();
@@ -2103,7 +2104,7 @@ export function createHydraDBServer(
 		const lines = memories.map((m, i) => {
 			// The list API returns a title and no text, and a title shown where the
 			// text goes reads as the memory itself, so it is labelled.
-			if (m.memory_content == null) return `${i + 1}. [${m.memory_id}]${m.title != null ? ` title: ${m.title}` : ""}`;
+			if (m.memory_content == null) return oneLine(`${i + 1}. [${m.memory_id}]${m.title != null ? ` title: ${m.title}` : ""}`);
 
 			// The query path appends "..." when it truncates; this one did not, so a
 			// half sentence read as a complete fact.
@@ -2112,7 +2113,7 @@ export function createHydraDBServer(
 			const snippet =
 				content.length > 150 ? `${content.slice(0, 150)}...` : content;
 
-			return `${i + 1}. [${m.memory_id}] ${snippet}`;
+			return oneLine(`${i + 1}. [${m.memory_id}] ${snippet}`);
 		});
 
 		return structuredResult(
@@ -2252,7 +2253,7 @@ export function createHydraDBServer(
 
 			const identity = [s.provider && `provider=${JSON.stringify(s.provider)}`, s.connector_id && `connector_id=${JSON.stringify(s.connector_id)}`, s.external_id && `external_id=${JSON.stringify(s.external_id)}`, s.parent_external_id && `parent_external_id=${JSON.stringify(s.parent_external_id)}`].filter(Boolean).join(", ");
 
-			return `[${s.id}]${title}${type}${identity ? ` — ${identity}` : ""}`;
+			return oneLine(`[${s.id}]${title}${type}${identity ? ` — ${identity}` : ""}`);
 		};
 
 		const fieldBudget: FieldBudget = { left: LIST_FIELDS_PAGE_CHARS, truncated: false };
@@ -2265,7 +2266,7 @@ export function createHydraDBServer(
 		const fieldLines = (row: ListedRow | undefined, indent: string) => [
 			...Object.entries(row?.fields ?? {})
 				.filter(([name]) => name !== "title" && name !== "type")
-				.map(([name, value]) => `${indent}${name}: ${JSON.stringify(value)}`),
+				.map(([name, value]) => oneLine(`${indent}${name}: ${JSON.stringify(value)}`)),
 			...(row?.fields_truncated
 				? [`${indent}(fields cut to fit: list fewer rows, or this id alone with source_ids, to see more)`]
 				: []),
@@ -2481,8 +2482,8 @@ export function createHydraDBServer(
 			`(${name ?? "?"}${type ? `: ${type}` : ""})`;
 
 		const lines = relations.map((r, i) =>
-			`${i + 1}. ${end(r.from, r.from_type)} —${r.predicate ?? "related_to"}→ ${end(r.to, r.to_type)}` +
-				(r.evidence ? `\n   “${r.evidence}”` : ""),
+			oneLine(`${i + 1}. ${end(r.from, r.from_type)} —${r.predicate ?? "related_to"}→ ${end(r.to, r.to_type)}`) +
+				(r.evidence ? `\n   “${oneLine(r.evidence)}”` : ""),
 		);
 
 		// A page holds every relation that shares its oldest timestamp, so it
@@ -2800,7 +2801,7 @@ export function createHydraDBServer(
 					: `${m.discovered_relation || "linked"}${m.discovered_via ? ` from ${shortId(m.discovered_via)}` : ""}`;
 
 			const kind = [m.app_provider, m.app_kind].filter(Boolean).join(" ");
-			lines.push(`- [id: ${m.source_id}]${title ? ` ${title}` : ""}${kind ? ` (${kind})` : ""} — depth ${m.depth}, ${reached}`);
+			lines.push(oneLine(`- [id: ${m.source_id}]${title ? ` ${title}` : ""}${kind ? ` (${kind})` : ""} — depth ${m.depth}, ${reached}`));
 		}
 
 		lines.push(

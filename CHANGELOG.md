@@ -18,6 +18,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a claimable database and a key with no account:
   `npx -y @hydradb/setup@latest init -y --agent generic --claimable`.
 
+- `hydradb_query` prints stored text between two marker lines,
+  `<<<source TOKEN` and `TOKEN>>>`, with a new random token for each answer. The
+  text itself does not change. A client that parses the text output must read
+  the result headers outside the markers. `structuredContent` is the same.
+
+### Fixed
+
+- A line break in a title, a metadata value or a relation no longer starts a new
+  line in the text of `hydradb_query`, `hydradb_list`, `hydradb_relations` and
+  `hydradb_subgraph`. It is shown as a space.
+- A trimmed `hydradb_query` body no longer ends with half of an emoji.
+
 ### Security
 
 - `cross-spawn` in the lockfile moves from 7.0.6 to 7.1.2, past

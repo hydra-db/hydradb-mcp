@@ -1,6 +1,8 @@
 import type { HydraDB as SDK } from "@hydradb/sdk";
 import { z } from "zod";
 
+import { cut, oneLine, storedTextMarkers } from "./stored-text.js";
+
 /**
  * The renderer reads SDK payloads directly.
  *
@@ -178,7 +180,8 @@ function formatTriplet(triplet: PathTriplet, indent = "  "): string {
 	const tgt = triplet.target?.name ?? "?";
 	const when = relationWhen(rel);
 	const ctx = rel?.context?.trim();
-	return `${indent}[${src}] → ${predicate} → [${tgt}]${when ? ` (as of ${when})` : ""}${ctx ? `: ${ctx}` : ""}`;
+
+	return indent + oneLine(`[${src}] → ${predicate} → [${tgt}]${when ? ` (as of ${when})` : ""}${ctx ? `: ${ctx}` : ""}`);
 }
 
 /**
@@ -202,11 +205,11 @@ function trailLines(chunk: Parameters<typeof metadataLine>[0]): string[] {
 	// The server writes both trail keys as strings.
 	const relation = String(merged.app_relation ?? "").trim();
 
-	if (relation !== "") lines.push(`Relation: ${relation}`);
+	if (relation !== "") lines.push(oneLine(`Relation: ${relation}`));
 
 	const links = String(merged.app_links ?? "").trim();
 
-	if (links !== "") lines.push(`Links (query a key to follow it): ${links}`);
+	if (links !== "") lines.push(oneLine(`Links (query a key to follow it): ${links}`));
 
 	return lines;
 }
@@ -231,7 +234,8 @@ function metadataLine(chunk: Pick<SDK.SearchV2Chunk, "additionalMetadata" | "met
 		if (rendered === "") continue;
 		parts.push(`${key}: ${rendered}`);
 	}
-	return parts.length > 0 ? `Metadata: ${parts.join(" | ")}` : undefined;
+
+	return parts.length > 0 ? oneLine(`Metadata: ${parts.join(" | ")}`) : undefined;
 }
 
 const temporalFilterInfo = z.object({ applied: z.boolean().optional() });
@@ -274,7 +278,7 @@ function formatTemporal(response: RecallResponse): string[] {
 		let when = start && end && end !== start ? ` | ${start} → ${end}` : start ? ` | ${start}` : end ? ` | until ${end}` : "";
 		if (when && (f.datePrecision === "month" || f.datePrecision === "year")) when += ` (~${f.datePrecision})`;
 		const phrase = f.evidencePhrase?.trim();
-		facts.push(`  [${f.subject ?? ""}] → ${f.relation ?? ""} → [${f.object ?? ""}]${when}${phrase ? ` — "${phrase}"` : ""}`);
+		facts.push(oneLine(`  [${f.subject ?? ""}] → ${f.relation ?? ""} → [${f.object ?? ""}]${when}${phrase ? ` — "${phrase}"` : ""}`));
 	}
 	if (facts.length > 0) lines.push("Dated Facts (event dates resolved from the sources):", ...facts);
 	return lines;
@@ -481,6 +485,7 @@ function render(
 	const consumedExtraIds = new Set<string>();
 	const groupOccurrenceCounts: Record<string, number> = {};
 	const chunkSections: string[] = [];
+	const stored = storedTextMarkers();
 
 	// Suppress chunks wholly contained in another chunk before rendering any of
 	// them, so the numbering reflects what the caller actually receives.
@@ -531,14 +536,15 @@ function render(
 
 		// The family, so the id can go to a tool that takes `kind` (OSS-121).
 		const kind = chunkKind(chunk.sourceType);
-		lines.push(`Chunk ${rendered}${chunkId ? `  [id: ${chunkId}]` : ""}${kind ? `  kind: ${kind}` : ""}${score}`);
-		if (chunk.collection) lines.push(`Collection: ${JSON.stringify(chunk.collection)}`);
+		lines.push(oneLine(`Chunk ${rendered}${chunkId ? `  [id: ${chunkId}]` : ""}${kind ? `  kind: ${kind}` : ""}${score}`));
+
+		if (chunk.collection) lines.push(oneLine(`Collection: ${JSON.stringify(chunk.collection)}`));
 
 		const meta = chunk.additionalMetadata ?? {};
 		const title =
 			chunk.sourceTitle || (meta as Record<string, string>).title;
 		if (title) {
-			lines.push(`Source: ${title}`);
+			lines.push(oneLine(`Source: ${title}`));
 		}
 
 		lines.push(...trailLines(chunk));
@@ -548,13 +554,15 @@ function render(
 		const bodyText = extractChunkText(chunk.chunkContent);
 		if (bodyDuplicateOf != null) {
 			lines.push(`(same text as Chunk ${bodyDuplicateOf})`);
-		} else
-		lines.push(
-			maxChunkChars != null && bodyText.length > maxChunkChars
-				? `${bodyText.slice(0, maxChunkChars)}… [chunk truncated: ${bodyText.length} chars; ` +
-					`use detail:"full" or ${"hydradb_inspect"} for the whole source]`
-				: bodyText,
-		);
+		} else if (maxChunkChars != null && bodyText.length > maxChunkChars) {
+			lines.push(
+				stored.wrap(cut(bodyText, maxChunkChars)),
+				`… [chunk truncated: ${bodyText.length} chars; ` +
+					`use detail:"full" or ${"hydradb_inspect"} for the whole source]`,
+			);
+		} else {
+			lines.push(stored.wrap(bodyText));
+		}
 
 		// The SDK types this optional where the old hand-written mirror had it
 		// required. An absent uuid simply matches no relation, which is the
@@ -634,7 +642,7 @@ function render(
 					relationLines.push(formatTriplet(triplet));
 				}
 			} else if (rel.combinedContext) {
-				relationLines.push(`  ${rel.combinedContext}`);
+				relationLines.push(oneLine(`  ${rel.combinedContext}`));
 			}
 		}
 
@@ -669,13 +677,10 @@ function render(
 					}
 					if (fingerprint !== "") seenExtraContent.set(fingerprint, rendered);
 					const extraTitle = extraChunk.sourceTitle ?? "";
-					if (extraTitle) {
-						extraLines.push(
-							`  Related Context (${extraTitle}): ${extraContent}`,
-						);
-					} else {
-						extraLines.push(`  Related Context: ${extraContent}`);
-					}
+					extraLines.push(
+						oneLine(`  Related Context${extraTitle ? ` (${extraTitle})` : ""}:`),
+						stored.wrap(extraContent),
+					);
 				}
 			}
 			if (extraLines.length > 0) {
@@ -702,10 +707,12 @@ function render(
 		const score = path.relevancyScore != null ? ` (score: ${path.relevancyScore.toFixed(2)})` : "";
 		entityPathLines.push(`Path ${i + 1}${score}`);
 		for (const triplet of triplets) entityPathLines.push(formatTriplet(triplet));
-		if (combined) entityPathLines.push(triplets.length > 0 ? `  Combined: ${combined}` : `  ${combined}`);
+
+		if (combined) entityPathLines.push(oneLine(triplets.length > 0 ? `  Combined: ${combined}` : `  ${combined}`));
 	}
 
 	const temporalLines = formatTemporal(response);
+	const contextHead = `=== CONTEXT ===\n${stored.note}\n`;
 
 	const output: string[] = [];
 
@@ -722,8 +729,7 @@ function render(
 	}
 
 	if (chunkSections.length > 0) {
-		output.push("=== CONTEXT ===");
-		output.push(chunkSections.join("\n\n---\n\n"));
+		output.push(contextHead + chunkSections.join("\n\n---\n\n"));
 	}
 
 	const text = output.join("\n");
@@ -772,7 +778,7 @@ function render(
 		// The prefix and the framing count against the ceiling too. Budgeting only
 		// the chunk sections let a graph-heavy result exceed the documented limit
 		// by however large its entity paths happened to be.
-		let used = head.length + "=== CONTEXT ===\n".length + TRUNCATION_NOTE_ALLOWANCE;
+		let used = head.length + contextHead.length + TRUNCATION_NOTE_ALLOWANCE;
 		const separator = "\n\n---\n\n";
 		for (const section of chunkSections) {
 			const cost = section.length + (kept.length > 0 ? separator.length : 0);
@@ -783,7 +789,7 @@ function render(
 		const dropped = chunkSections.length - kept.length;
 		return {
 			text:
-				`${head}=== CONTEXT ===\n${kept.join(separator)}\n\n` +
+				`${head}${contextHead}${kept.join(separator)}\n\n` +
 				`[response truncated: showing ${kept.length} of ${chunkSections.length} chunks. ` +
 				`${dropped} omitted to stay within ${budget} characters. Narrow the query, lower ` +
 				`max_results, or fetch a specific source with hydradb_inspect.]`,
