@@ -328,7 +328,10 @@ test("query returns text only unless structured: true, in either detail mode", a
 		assert.match(body, /Synthetic dependency relation/);
 
 		const structured = await client.callTool({ name: "hydradb_query", arguments: { query: "build", kind: "knowledge", detail, structured: true } });
-		assert.equal(text(structured), body, `${detail}: the text is the same either way`);
+		// The token of the stored-text markers is new for each answer.
+		const unmarked = (answer: string) => answer.replace(/\b[0-9a-f]{16}\b/g, "TOKEN");
+
+		assert.equal(unmarked(text(structured)), unmarked(body), `${detail}: the text is the same either way`);
 		assert.equal(output<QueryOutput>(structured).sources[0]!.id, "shared-id");
 		assert.equal(output<QueryOutput>(structured).request_id, "request-1");
 	}

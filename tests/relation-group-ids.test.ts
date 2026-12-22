@@ -118,7 +118,8 @@ test("repeated group ids without source_chunk_ids: the indirect route picks the 
 test("unique group ids: the rendered output is unchanged", async (t) => {
 	// The same response with the memory groups renumbered p_5, p_6, which is
 	// what the server sends once group ids are unique. The expected text is the
-	// output of main @ 65cf1e4 for this input, byte for byte.
+	// output of main @ 65cf1e4 for this input, byte for byte, plus the markers
+	// around stored text. Their token is new for each answer, so it is masked.
 	const data = prodData();
 	const relations = data.graph_context.chunk_relations;
 
@@ -130,5 +131,5 @@ test("unique group ids: the rendered output is unchanged", async (t) => {
 	const context = text.slice(text.indexOf("=== CONTEXT ==="), text.indexOf("\n---\nEach [id: …]"));
 
 	const expected = readFileSync(new URL("./fixtures/oss-206-unique-group-ids.expected.txt", import.meta.url), "utf8");
-	assert.equal(context.replace(/\r\n/g, "\n"), expected.replace(/\r\n/g, "\n"));
+	assert.equal(context.replace(/\r\n/g, "\n").replace(/\b[0-9a-f]{16}\b/g, "TOKEN"), expected.replace(/\r\n/g, "\n"));
 });

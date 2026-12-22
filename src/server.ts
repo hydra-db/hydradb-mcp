@@ -12,6 +12,7 @@ import type { ConnectorConfig, DatabaseToolsConfig, GraphConfig } from "./config
 import { type ConnectorToolResponse, ConnectorTools } from "./connectors.js";
 import { chunkKind, renderRecalledContext } from "./context.js";
 import { restHintsToTools } from "./rest-hints.js";
+import { cut, idText, jsonText, oneLine, storedTextMarkers } from "./stored-text.js";
 import { COLLECTION_PATTERN, MAX_BODY_BYTES, renderRows } from "./cypher.js";
 import { extname } from "node:path";
 
@@ -1084,16 +1085,16 @@ export function createHydraDBServer(
 			const note = (showing: number) =>
 				`\n\n(truncated: ${markdown.length} characters, showing ${showing})`;
 
-			const framing =
-				`${scopeText(resolvedScope)}\n\n`.length + feedback.length + warning.length;
+			const stored = storedTextMarkers();
+			const intro = `${scopeText(resolvedScope)}\n${stored.note}\n\n`;
+			const framing = intro.length + stored.wrap("").length + feedback.length + warning.length;
 
 			const budget = Math.max(QUERY_CHAR_BUDGET - framing - note(QUERY_CHAR_BUDGET).length, 0);
 
-			const shown = markdown.length > budget
-				? `${markdown.slice(0, budget)}${note(budget)}`
-				: markdown;
+			const shown = cut(markdown, budget);
+			const cutNote = shown.length < markdown.length ? note(shown.length) : "";
 
-			return queryResult(`${scopeText(resolvedScope)}\n\n${shown}${feedback}`);
+			return queryResult(`${intro}${stored.wrap(shown)}${cutNote}${feedback}`);
 		}
 
 		const raw = await send();
@@ -2103,7 +2104,7 @@ export function createHydraDBServer(
 		const lines = memories.map((m, i) => {
 			// The list API returns a title and no text, and a title shown where the
 			// text goes reads as the memory itself, so it is labelled.
-			if (m.memory_content == null) return `${i + 1}. [${m.memory_id}]${m.title != null ? ` title: ${m.title}` : ""}`;
+			if (m.memory_content == null) return oneLine(`${i + 1}. [${idText(m.memory_id)}]${m.title != null ? ` title: ${m.title}` : ""}`);
 
 			// The query path appends "..." when it truncates; this one did not, so a
 			// half sentence read as a complete fact.
@@ -2112,7 +2113,7 @@ export function createHydraDBServer(
 			const snippet =
 				content.length > 150 ? `${content.slice(0, 150)}...` : content;
 
-			return `${i + 1}. [${m.memory_id}] ${snippet}`;
+			return oneLine(`${i + 1}. [${idText(m.memory_id)}] ${snippet}`);
 		});
 
 		return structuredResult(
@@ -2250,9 +2251,9 @@ export function createHydraDBServer(
 			const title = s.title ? ` — ${s.title}` : "";
 			const type = s.type ? ` (${s.type})` : "";
 
-			const identity = [s.provider && `provider=${JSON.stringify(s.provider)}`, s.connector_id && `connector_id=${JSON.stringify(s.connector_id)}`, s.external_id && `external_id=${JSON.stringify(s.external_id)}`, s.parent_external_id && `parent_external_id=${JSON.stringify(s.parent_external_id)}`].filter(Boolean).join(", ");
+			const identity = [s.provider && `provider=${jsonText(s.provider)}`, s.connector_id && `connector_id=${jsonText(s.connector_id)}`, s.external_id && `external_id=${jsonText(s.external_id)}`, s.parent_external_id && `parent_external_id=${jsonText(s.parent_external_id)}`].filter(Boolean).join(", ");
 
-			return `[${s.id}]${title}${type}${identity ? ` — ${identity}` : ""}`;
+			return oneLine(`[${idText(s.id)}]${title}${type}${identity ? ` — ${identity}` : ""}`);
 		};
 
 		const fieldBudget: FieldBudget = { left: LIST_FIELDS_PAGE_CHARS, truncated: false };
@@ -2265,7 +2266,7 @@ export function createHydraDBServer(
 		const fieldLines = (row: ListedRow | undefined, indent: string) => [
 			...Object.entries(row?.fields ?? {})
 				.filter(([name]) => name !== "title" && name !== "type")
-				.map(([name, value]) => `${indent}${name}: ${JSON.stringify(value)}`),
+				.map(([name, value]) => oneLine(`${indent}${name}: ${jsonText(value)}`)),
 			...(row?.fields_truncated
 				? [`${indent}(fields cut to fit: list fewer rows, or this id alone with source_ids, to see more)`]
 				: []),
@@ -2365,7 +2366,7 @@ export function createHydraDBServer(
 			let pageLimit = limit;
 			let page = await read(kind, pageLimit);
 
-			while (page.is_truncated && page.next_cursor == null && page.relations.length >= pageLimit && pageLimit < RELATIONS_MAX_LIMIT) {
+			while (page.is_truncated && page.next_cursor == null && page.pair_count >= pageLimit && pageLimit < RELATIONS_MAX_LIMIT) {
 				pageLimit = Math.min(pageLimit * 4, RELATIONS_MAX_LIMIT);
 				page = await read(kind, pageLimit);
 			}
@@ -2400,7 +2401,7 @@ export function createHydraDBServer(
 
 		const resolvedScope = singleScope(args);
 
-		const subject = args.id != null ? args.id : "this collection";
+		const subject = args.id != null ? idText(args.id) : "this collection";
 
 		const graphNote =
 			foundIn != null
@@ -2481,17 +2482,19 @@ export function createHydraDBServer(
 			`(${name ?? "?"}${type ? `: ${type}` : ""})`;
 
 		const lines = relations.map((r, i) =>
-			`${i + 1}. ${end(r.from, r.from_type)} —${r.predicate ?? "related_to"}→ ${end(r.to, r.to_type)}` +
-				(r.evidence ? `\n   “${r.evidence}”` : ""),
+			oneLine(`${i + 1}. ${end(r.from, r.from_type)} —${r.predicate ?? "related_to"}→ ${end(r.to, r.to_type)}`) +
+				(r.evidence ? `\n   “${oneLine(r.evidence)}”` : ""),
 		);
 
-		// A page holds every relation that shares its oldest timestamp, so it
-		// can be longer than `limit`.
-		const tied = relations.length > limit
+		// Why a page can be longer than `limit`: it holds every entity pair that
+		// shares its oldest timestamp, and every relation of each pair.
+		const overLimit = res.pair_count > limit
 			? `This page has more than limit=${limit} relations: relations with the same timestamp are always on the same page. `
-			: "";
+			: relations.length > limit
+				? `This page has more than limit=${limit} relations because \`limit\` counts entity pairs, and every relation of a pair is shown. `
+				: "";
 
-		const tail = tied + (res.is_truncated ? continuation : "That is all of them.");
+		const tail = overLimit + (res.is_truncated ? continuation : "That is all of them.");
 
 		return structuredResult(
 			`${relations.length} relation${relations.length === 1 ? "" : "s"} for ${subject}:\n${scopeText(resolvedScope)}${graphNote}\n\n` +
@@ -2770,13 +2773,15 @@ export function createHydraDBServer(
 		// order from the one a reader sees.
 		const ordered = [...members].sort((a, b) => a.depth - b.depth);
 
+		const shownId = idText(id);
+
 		const lines: string[] = [
 			...(foundIn != null
-				? [`${id} is a memory, so this is the memory graph (\`kind\` was not given and the knowledge graph has no item with this id).`]
+				? [`${shownId} is a memory, so this is the memory graph (\`kind\` was not given and the knowledge graph has no item with this id).`]
 				: []),
 			members.length === 1 && !res.is_truncated
-				? `${id} stands alone: nothing in the graph links to it yet.`
-				: `${members.length} item${members.length === 1 ? "" : "s"} connected to ${id} through ${hops} hop${hops === 1 ? "" : "s"}` +
+				? `${shownId} stands alone: nothing in the graph links to it yet.`
+				: `${members.length} item${members.length === 1 ? "" : "s"} connected to ${shownId} through ${hops} hop${hops === 1 ? "" : "s"}` +
 					(res.is_truncated ? ` (clipped at max_sources; the subgraph continues)` : "") +
 					":",
 			"",
@@ -2787,12 +2792,17 @@ export function createHydraDBServer(
 		// FROM — another member's id, so the list is also a tree. The parent id
 		// is shortened in the prose because it appears in full on its own line
 		// and in structuredContent; the relation is what a reader scans for.
-		const shortId = (id: string) => (id.length > 14 ? `${id.slice(0, 12)}…` : id);
+		// A quoted id is a JSON string, so it is never cut.
+		const shortId = (id: string) => {
+			const shown = idText(id);
+
+			return shown === id && id.length > 14 ? `${id.slice(0, 12)}…` : shown;
+		};
 
 		for (const m of ordered) {
 			// The API leaves out an uploaded document's title, so a missing one is
 			// left out here too rather than reported as "untitled".
-			const title = m.title?.trim() || m.app_external_id;
+			const title = m.title?.trim() || (m.app_external_id && idText(m.app_external_id));
 
 			const reached =
 				m.depth === 0
@@ -2800,7 +2810,7 @@ export function createHydraDBServer(
 					: `${m.discovered_relation || "linked"}${m.discovered_via ? ` from ${shortId(m.discovered_via)}` : ""}`;
 
 			const kind = [m.app_provider, m.app_kind].filter(Boolean).join(" ");
-			lines.push(`- [id: ${m.source_id}]${title ? ` ${title}` : ""}${kind ? ` (${kind})` : ""} — depth ${m.depth}, ${reached}`);
+			lines.push(oneLine(`- [id: ${idText(m.source_id)}]${title ? ` ${title}` : ""}${kind ? ` (${kind})` : ""} — depth ${m.depth}, ${reached}`));
 		}
 
 		lines.push(
@@ -2900,7 +2910,7 @@ export function createHydraDBServer(
 
 		const mode = args.mode ?? "content";
 		const resolvedScope = singleScope(args);
-		const parts: string[] = [`Source: ${args.source_id}`, scopeText(resolvedScope)];
+		const parts: string[] = [`Source: ${idText(args.source_id)}`, scopeText(resolvedScope)];
 
 		const recordTypeReport = recordTypeReportSchema.safeParse("record_type_report" in res ? res.record_type_report : undefined);
 		const extraction = tableExtractionSchema.safeParse("table_extraction" in res ? res.table_extraction : undefined);
@@ -2995,7 +3005,7 @@ export function createHydraDBServer(
 				? ` — ${briefly(s.errorMessage)}${s.errorCode ? ` [${s.errorCode}]` : ""}`
 				: "";
 
-			return `  - ${s.id ?? "(unknown id)"}: ${state}${reason}`;
+			return `  - ${s.id == null ? "(unknown id)" : idText(s.id)}: ${state}${reason}`;
 		});
 
 		// `completed` and `errored` are the API's final indexing statuses; a

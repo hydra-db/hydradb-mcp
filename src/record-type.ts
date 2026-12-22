@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { jsonValue } from "./adapters.js";
+import { idText, jsonText } from "./stored-text.js";
 
 const fieldOptions = z.object({
 	type: z.string().trim().min(1),
@@ -86,7 +87,7 @@ export function renderTableQuery(table: TableQuery): string {
 	for (const [index, record] of table.records.slice(0, 10).entries()) {
 		const line = JSON.stringify(record);
 		const reference = table.answer_type === "exact" ? table.citations?.rows[index] : undefined;
-		const citation = reference?.row == null ? "" : ` [source ${reference.source_id}, row ${reference.row}]`;
+		const citation = reference?.row == null ? "" : ` [source ${idText(reference.source_id)}, row ${reference.row}]`;
 
 		shortened ||= line.length > 800;
 		lines.push(`${line.length <= 800 ? line : `${line.slice(0, 800)}…`}${citation}`);
@@ -99,7 +100,7 @@ export function renderTableQuery(table: TableQuery): string {
 	if (table.truncated) lines.push("The API omitted additional result rows.");
 
 	for (const source of table.sources?.slice(0, 8) ?? []) {
-		lines.push(`Source ${JSON.stringify(source.title ?? source.id)} [id: ${source.id}, collection: ${source.collection}]`);
+		lines.push(`Source ${jsonText(source.title ?? source.id)} [id: ${idText(source.id)}, collection: ${idText(source.collection)}]`);
 	}
 
 	if ((table.sources?.length ?? 0) > 8) lines.push("Use structured: true for the full source list.");

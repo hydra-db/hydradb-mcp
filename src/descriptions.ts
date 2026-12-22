@@ -240,7 +240,8 @@ const PARAM = {
 		"and when that has nothing for the id it reads the memory graph and says so. Without " +
 		"an id, unset reads the knowledge graph only; pass 'memory' for the memory graph.",
 	relations_limit:
-		"How many relations to return (1-200, default 50). The result says when more exist " +
+		"How many entity pairs to read (1-200, default 50). Every relation of a pair is returned, " +
+		"so there can be more relations than this. The result says when more exist " +
 		"and which `cursor` reads the next page.",
 	relations_cursor:
 		"Where to continue from: the `next_cursor` the previous call returned. Omit it for the first page.",
@@ -436,13 +437,13 @@ const RELATIONS_BODY = `Read the knowledge-graph relations Hydra DB extracted fr
 
 Use it to see what the graph knows about a document or a collection as a whole. For "what do you know about X", use hydradb_query instead — it already attaches the relevant graph paths to its results. For the items connected to one item (its thread, replies, links), use hydradb_subgraph.
 
-Results are paged, newest first. Follow \`next_args\` (or pass \`next_cursor\` as \`cursor\`) while \`has_more\` is true. \`truncated\` true with \`has_more\` false means more relations exist but the server gave no cursor, so the list stops there; the text says what can still help (a larger \`limit\`, or an \`id\` to narrow). Relations with the same timestamp are always on one page, so a page can hold more than \`limit\`. An item with no extracted relations returns an empty list, not an error.
+Results are paged, newest first. Follow \`next_args\` (or pass \`next_cursor\` as \`cursor\`) while \`has_more\` is true. \`truncated\` true with \`has_more\` false means more relations exist but the server gave no cursor, so the list stops there; the text says what can still help (a larger \`limit\`, or an \`id\` to narrow). Two entities can have more than one relation; each is its own row. \`limit\` counts entity pairs, and relations with the same timestamp are always on one page, so a page can hold more than \`limit\` relations. An item with no extracted relations returns an empty list, not an error.
 
 Read-only; never changes anything.`;
 
 const INSPECT_BODY = `Fetch the full original content of ONE stored item by its id. Use it after hydradb_query or hydradb_list when a truncated chunk or listing row is not enough and you need the whole document.
 
-The id is the value shown as \`[id: …]\` in hydradb_query results and in [brackets] in hydradb_list output. Ids are not guessable — take one from those tools rather than constructing it.
+The id is the value shown as \`[id: …]\` in hydradb_query results and in [brackets] in hydradb_list output. A shown id that starts with a double quote is a JSON string: decode it to get the exact id. Any other id is exact as shown. Ids are not guessable — take one from those tools rather than constructing it.
 
 Keep the returned database, collection and caller ACL on every follow-up; scope is never inherited from an earlier tool call. Long sources come back in slices of at most 20000 UTF-16 code units. Follow structured \`next_args\` (or the text offset) until \`has_more\` is false; \`complete\` means THIS response contains the whole text, not that earlier slices were read. A 125000-character source needs seven default-size calls. Each call re-fetches current content; compare \`content_sha256\` across slices and restart if it changes. Reading an index does not read the documents it links to. Binary sources are never inlined — you get their type and size, and \`mode: "url"\` returns a download link.`;
 
@@ -1195,7 +1196,7 @@ CONNECTORS
 - ${TOOL_NAMES.CONNECTOR_RESOURCE_UPDATE} — replace one resource's access rule or ingestion instructions.
 - ${TOOL_NAMES.CONNECTOR_RESOURCE_DELETE} — irreversible resource removal. Confirm first.
 
-Ids flow between these: ${TOOL_NAMES.QUERY}, ${TOOL_NAMES.LIST} and ${TOOL_NAMES.SUBGRAPH} emit them; ${TOOL_NAMES.INSPECT}, ${TOOL_NAMES.UPDATE}, ${TOOL_NAMES.DELETE}, ${TOOL_NAMES.RELATIONS}, ${TOOL_NAMES.STATUS} and ${TOOL_NAMES.SUBGRAPH} accept them. Never invent one.
+Ids flow between these: ${TOOL_NAMES.QUERY}, ${TOOL_NAMES.LIST} and ${TOOL_NAMES.SUBGRAPH} emit them; ${TOOL_NAMES.INSPECT}, ${TOOL_NAMES.UPDATE}, ${TOOL_NAMES.DELETE}, ${TOOL_NAMES.RELATIONS}, ${TOOL_NAMES.STATUS} and ${TOOL_NAMES.SUBGRAPH} accept them. A shown id that starts with a double quote is a JSON string: decode it before you pass it. Never invent one.
 
 COLLECTIONS — WHO DECIDES THE SCOPE
 

@@ -69,7 +69,7 @@ test("buildRecalledContext includes entity paths, graph relations and extra cont
 	assert.match(output, /Graph Relations:/);
 	assert.match(output, /\[Alice\] → likes → \[Tea\]: morning routine/);
 	assert.match(output, /Extra Context:/);
-	assert.match(output, /Related Context \(Doc B\): Tea helps Alice focus/);
+	assert.match(output, /Related Context \(Doc B\):\n<<<source [0-9a-f]{16}\nTea helps Alice focus\n/);
 });
 
 test("buildRecalledContext respects maxGroupOccurrences cap", () => {

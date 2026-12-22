@@ -6296,6 +6296,67 @@ test("hydradb_relations reads a page of triplets with their evidence", async () 
 	});
 });
 
+// The API groups relations by entity pair: one pair, a list of relations.
+const pairOf = (from: string, to: string, ...facts: [predicate: string, context: string, chunkId: string | null][]) => ({
+	...triplet(from, "", to),
+	chunkId: facts[0]?.[2] ?? "",
+	relations: facts.map(([canonicalPredicate, context, chunkId]) => ({ canonicalPredicate, context, chunkId })),
+});
+
+const ALICE = pairOf("Alice", "Acme", ["founded", "Alice founded Acme.", "c0"], ["left", "Alice left Acme.", "c1"], ["sued", "Alice sued Acme.", "c2"]);
+
+const BOB = pairOf("Bob", "Globex", ["invested_in", "Bob invested in Globex.", "c0"], ["works_at", "Bob works at Globex.", null]);
+
+test("hydradb_relations returns every relation of an entity pair, for each kind", async () => {
+	for (const kind of ["knowledge", "memory"]) {
+		const { text, structured } = await relationsCall({ id: "doc-1", kind }, { relations: [ALICE, BOB], isTruncated: false });
+		const relations = z.array(z.record(jsonValue)).parse(structured.relations);
+
+		// API order, and each relation keeps its own passage and chunk. A chunk
+		// the API does not name is not guessed from another relation of the pair.
+		assert.deepEqual(relations.map((r) => [r.from, r.predicate, r.to, r.evidence, r.chunk_id]), [
+			["Alice", "founded", "Acme", "Alice founded Acme.", "c0"],
+			["Alice", "left", "Acme", "Alice left Acme.", "c1"],
+			["Alice", "sued", "Acme", "Alice sued Acme.", "c2"],
+			["Bob", "invested_in", "Globex", "Bob invested in Globex.", "c0"],
+			["Bob", "works_at", "Globex", "Bob works at Globex.", null],
+		]);
+		assert.equal(structured.shown, 5);
+		assert.match(text, /^5 relations for doc-1:/);
+		assert.match(text, /^5\. \(Bob: person\) —works_at→ \(Globex: organization\)\n {3}“Bob works at Globex\.”$/m);
+		assert.match(text, /That is all of them\./);
+	}
+});
+
+test("hydradb_relations keeps one row for a pair the API sends with no relation", async () => {
+	const { text, structured } = await relationsCall({ id: "doc-1" }, { relations: [pairOf("Ada", "Acme")], isTruncated: false });
+
+	assert.equal(structured.shown, 1);
+	assert.match(text, /1\. \(Ada: person\) —related_to→ \(Acme: organization\)/);
+});
+
+// `limit` is the API's, and the API counts entity pairs with it.
+test("hydradb_relations compares limit with entity pairs, not with relations", async () => {
+	const short = await relationsCall({ limit: 3 }, { relations: [ALICE, BOB], isTruncated: true });
+
+	assert.equal(short.calls.filter((c) => c.method === "relations").length, 1, "2 pairs under limit 3 is a short page: no larger read");
+	assert.doesNotMatch(short.text, /same timestamp/);
+	assert.match(short.text, /This page has more than limit=3 relations because `limit` counts entity pairs/);
+
+	const paged = await relationsCall({ limit: 2 }, { relations: [ALICE, BOB], isTruncated: true, nextCursor: 10.5 });
+
+	assert.equal(paged.structured.shown, 5);
+	assert.deepEqual(paged.structured.next_args, { limit: 2, cursor: 10.5 });
+
+	const tied = await relationsCall({ limit: 1 }, { relations: [ALICE, BOB], isTruncated: false });
+
+	assert.match(tied.text, /relations with the same timestamp are always on the same page/);
+
+	const within = await relationsCall({ limit: 5 }, { relations: [ALICE, BOB], isTruncated: false });
+
+	assert.doesNotMatch(within.text, /This page has more than/);
+});
+
 test("hydradb_relations pages with the server's cursor", async () => {
 	const { text, structured, calls } = await relationsCall(
 		{},
