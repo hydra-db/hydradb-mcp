@@ -140,6 +140,37 @@ export function resolveHttpServerConfig(env: EnvSource = process.env): HttpServe
 	};
 }
 
+/** `localhost`, `127.0.0.0/8` or `::1`. Any other bind address can be reached from another machine. */
+const LOOPBACK_ADDRESS = /^(localhost|127(\.\d{1,3}){3}|::1)$/i;
+
+/**
+ * Refuse to start when the server can be reached from another machine AND holds
+ * an API key, unless the operator opts in.
+ *
+ * Every request with no key of its own runs under that key, and the Host
+ * allowlist is not authentication. A warning is not enough: `docker run -d`
+ * hides it. Inside a container this process cannot see how the port was
+ * published, so a published-to-loopback container needs the opt-in too.
+ *
+ * Returns whether the operator opted in to that combination.
+ */
+export function checkUnauthenticatedAccess(bindAddress: string, env: EnvSource = process.env): boolean {
+	const apiKey = readEnv(env, "HYDRADB_API_KEY", "HYDRA_DB_API_KEY", noopWarn);
+
+	if (!apiKey || LOOPBACK_ADDRESS.test(bindAddress)) return false;
+
+	if (flag(env.HYDRADB_MCP_ALLOW_UNAUTHENTICATED, false)) return true;
+
+	throw new Error(
+		`Refusing to start: HYDRADB_API_KEY is set and BIND_ADDRESS=${bindAddress} is not a loopback address, so ` +
+			"anyone who can reach this port could use your account with no key. Choose one: " +
+			"(1) unset HYDRADB_API_KEY, so each caller sends its own key; " +
+			"(2) set BIND_ADDRESS=127.0.0.1 (not in Docker); " +
+			"(3) if only people you trust can reach the port, for example with " +
+			"`docker run -p 127.0.0.1:8080:8080`, set HYDRADB_MCP_ALLOW_UNAUTHENTICATED=1. See SECURITY.md.",
+	);
+}
+
 // --- Per-request tenant credentials ---
 
 /**

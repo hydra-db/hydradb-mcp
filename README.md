@@ -926,7 +926,7 @@ line each, so they also work in PowerShell.
 ```bash
 docker build -t hydradb-mcp .
 # Single-tenant
-docker run -p 8080:8080 -e HYDRADB_API_KEY=your-key -e HYDRADB_DATABASE=your-database hydradb-mcp
+docker run -p 127.0.0.1:8080:8080 -e HYDRADB_API_KEY=your-key -e HYDRADB_DATABASE=your-database -e HYDRADB_MCP_ALLOW_UNAUTHENTICATED=1 hydradb-mcp
 # Multi-tenant (clients authenticate per request)
 docker run -p 8080:8080 -e ALLOWED_HOSTS=mcp.example.com hydradb-mcp
 ```
@@ -936,7 +936,7 @@ The startup log shows the port inside the container (`8080`), not the host port
 you mapped.
 The image binds `0.0.0.0` inside the container (the host controls exposure with
 `-p`) and runs as an unprivileged user. If you map a different host port, for
-example `-p 9000:8080`, add `-e ALLOWED_HOSTS=localhost:9000`. Otherwise the
+example `-p 127.0.0.1:9000:8080`, add `-e ALLOWED_HOSTS=localhost:9000`. Otherwise the
 server refuses requests to `localhost:9000` with `421`. The `421` answer names
 the refused `Host`, so you can see what to add to `ALLOWED_HOSTS`. The server
 also logs each refused `Host` once, at every log level (up to 100 values). An
@@ -946,10 +946,16 @@ or a range (`10.0.0.0/8`), because it never matches.
 
 Because the image binds `0.0.0.0`, the server always prints
 `WARNING: BIND_ADDRESS=0.0.0.0 exposes the server on all network interfaces`.
-The single-tenant command also prints `WARNING: HYDRADB_API_KEY is set while
-binding publicly`: every request with no `Authorization` header runs under that
-key. Both are expected when only you can reach the port. Before you expose it
-to other people, use the multi-tenant form and read [Security](#security).
+
+In the single-tenant command, `-p 127.0.0.1:8080:8080` publishes the port on
+your machine only. Keep the `127.0.0.1`: with `-p 8080:8080`, Docker publishes
+the port on every network interface, and every request with no `Authorization`
+header runs under your key. The server cannot see from inside the container how
+the port is published. So, with a key and a bind address that is not loopback,
+it refuses to start until you set `HYDRADB_MCP_ALLOW_UNAUTHENTICATED=1`. It then
+prints `WARNING: HYDRADB_API_KEY is set while binding publicly`, which is
+expected with this command. Before you expose the server to other people, use
+the multi-tenant form and read [Security](#security).
 
 ### Sign in with HydraDB (OAuth)
 
@@ -1016,6 +1022,7 @@ also apply — as the single-tenant default and as operator settings.
 | --- | --- | --- |
 | `PORT` | Port to listen on | `8080` |
 | `BIND_ADDRESS` | Interface to bind (`0.0.0.0` to accept off-host) | `127.0.0.1` |
+| `HYDRADB_MCP_ALLOW_UNAUTHENTICATED` | `1` lets the server start with `HYDRADB_API_KEY` set and a `BIND_ADDRESS` that is not loopback. Every caller that can reach the port can then use that key | *off* |
 | `HYDRADB_MCP_ALLOW_ALL_DATABASES` | `1` lets a [request with no key](#requests-with-no-key) use every database and collection that the server's key can reach | *off* |
 | `ALLOWED_HOSTS` | Extra `Host` headers to accept (comma-separated hosts, not URLs; add the port when clients send one). `localhost`, `127.0.0.1` and `[::1]` are always allowed, with no port or with `PORT` | *(loopback only)* |
 | `ALLOWED_ORIGINS` | CORS origins for browser clients (comma-separated; `*` allows any) | *(none)* |
@@ -1031,6 +1038,11 @@ public deployment — see [SECURITY.md](https://github.com/hydra-db/hydradb-mcp/
 
 - **Bind loopback by default.** `BIND_ADDRESS` stays `127.0.0.1` until you set
   otherwise; `0.0.0.0` exposes the server on every interface and logs a warning.
+  The Docker image binds `0.0.0.0` in the container, so there `-p` decides who
+  can reach it.
+- **A key and a public bind need an opt-in.** With `HYDRADB_API_KEY` set and a bind
+  address that is not loopback, the server refuses to start unless
+  `HYDRADB_MCP_ALLOW_UNAUTHENTICATED=1` is set.
 - **Host allowlist.** Requests whose `Host` is not loopback or in `ALLOWED_HOSTS`
   get `421 Misdirected Request` — a DNS-rebinding defence. Add your public
   hostname when binding publicly.

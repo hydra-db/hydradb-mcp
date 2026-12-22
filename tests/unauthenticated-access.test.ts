@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import type http from "node:http";
 import type { AddressInfo } from "node:net";
 import { type TestContext, test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import type { ListedFields } from "../src/adapters.js";
 import { createHttpApp } from "../src/http.js";
@@ -270,4 +272,40 @@ test("a hosted server, with no key of its own, refuses a caller with no key and 
 	const { calls } = await callTool("hydradb_list", { kind: "memory", database: "other-db" }, OWN_KEY);
 	assert.ok(calls.some((call) => call.text.includes("other-db")));
 	assert.ok(calls.every((call) => call.authorization === "Bearer caller-key"));
+});
+
+/**
+ * Start `hydradb-mcp http` for real on an address that no machine has
+ * (192.0.2.1, reserved for documentation). A server that gets past the startup
+ * check then fails to bind, so no version of the code can open a port here.
+ */
+function startOnUnboundAddress(env: Record<string, string>) {
+	const { PATH = "", HOME = "" } = process.env;
+
+	const { status, stderr } = spawnSync(
+		process.execPath,
+		["--import", "tsx", fileURLToPath(new URL("../src/cli.ts", import.meta.url)), "http"],
+		{ env: { PATH, HOME, BIND_ADDRESS: "192.0.2.1", ...env }, encoding: "utf8", timeout: 30_000 },
+	);
+
+	return { status, stderr };
+}
+
+test("the server refuses to start on a public address with an API key, and says what to do", () => {
+	const { status, stderr } = startOnUnboundAddress({ HYDRADB_API_KEY: "server-key" });
+
+	assert.equal(status, 1);
+	assert.match(stderr, /Refusing to start: HYDRADB_API_KEY is set and BIND_ADDRESS=192\.0\.2\.1/);
+	assert.match(stderr, /docker run -p 127\.0\.0\.1:8080:8080/);
+	assert.doesNotMatch(stderr, /EADDRNOTAVAIL|server-key/, "it never tried to listen");
+});
+
+test("the opt-in and a server with no key get past the startup check", () => {
+	const optedIn = startOnUnboundAddress({ HYDRADB_API_KEY: "server-key", HYDRADB_MCP_ALLOW_UNAUTHENTICATED: "1" });
+	assert.match(optedIn.stderr, /WARNING: HYDRADB_API_KEY is set while binding publicly/);
+	assert.match(optedIn.stderr, /EADDRNOTAVAIL/);
+
+	const hosted = startOnUnboundAddress({});
+	assert.doesNotMatch(hosted.stderr, /Refusing to start|HYDRADB_API_KEY is set/);
+	assert.match(hosted.stderr, /EADDRNOTAVAIL/);
 });

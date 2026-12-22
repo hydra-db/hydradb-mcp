@@ -45,7 +45,12 @@ use by default and must be widened deliberately before it is exposed publicly:
   `Authorization` header.
 - **Bind loopback until you mean otherwise.** `BIND_ADDRESS` defaults to
   `127.0.0.1`. Setting `0.0.0.0` exposes the server on every interface and logs
-  a warning at startup.
+  a warning at startup. The Docker image binds `0.0.0.0` in the container, so
+  publish a single-tenant container on loopback: `-p 127.0.0.1:8080:8080`.
+- **Set `HYDRADB_MCP_ALLOW_UNAUTHENTICATED=1` only when you trust everyone who can
+  reach the port.** With `HYDRADB_API_KEY` set and a bind address that is not
+  loopback, the server refuses to start without it. `ALLOWED_HOSTS` does not
+  authenticate a caller.
 - **Set `ALLOWED_HOSTS` when binding publicly.** A request whose `Host` is not
   loopback or in the allowlist is rejected with `421` — a DNS-rebinding defence.
 - **Keep CORS closed.** No cross-origin browser request is accepted until its

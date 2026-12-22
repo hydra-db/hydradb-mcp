@@ -39,6 +39,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Breaking for single-tenant Docker:** the HTTP server refuses to start when it
+  holds an API key and `BIND_ADDRESS` is not a loopback address. The Docker image
+  always binds `0.0.0.0`. To start it, publish the port on your machine only
+  (`-p 127.0.0.1:8080:8080`) and set `HYDRADB_MCP_ALLOW_UNAUTHENTICATED=1`. Before,
+  the server printed a warning, and the documented command published the port on
+  every network interface. A server with no key in its environment does not change.
 - On an HTTP server that holds an API key (single-tenant), a request with no key
   can now use only `HYDRADB_DATABASE`, and only `HYDRADB_COLLECTION` when that is
   set. Before, the `database` and `collection` arguments of a tool could name any

@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import {
 	buildAllowedHosts,
+	checkUnauthenticatedAccess,
 	DEFAULT_BIND_ADDRESS,
 	DEFAULT_PORT,
 	parseList,
@@ -60,6 +61,25 @@ test("complete OAuth config rejects unsupported HYDRADB_MCP_PUBLIC_URL layouts",
 			new RegExp(`HYDRADB_MCP_PUBLIC_URL.*${reason.source}`),
 			url,
 		);
+	}
+});
+
+test("an API key with a bind address that is not loopback needs an explicit opt-in", () => {
+	const key = { HYDRADB_API_KEY: "k" };
+	const optIn = "HYDRADB_MCP_ALLOW_UNAUTHENTICATED";
+
+	for (const address of ["127.0.0.1", "127.0.0.2", "localhost", "::1"]) {
+		assert.equal(checkUnauthenticatedAccess(address, key), false, address);
+	}
+
+	for (const address of ["0.0.0.0", "::", "192.168.1.5", "fd00::1", "myhost", "127.0.0.1.example.com"]) {
+		assert.throws(() => checkUnauthenticatedAccess(address, key), /Refusing to start/, address);
+		assert.throws(() => checkUnauthenticatedAccess(address, { HYDRA_DB_API_KEY: "k" }), /Refusing to start/, address);
+		assert.throws(() => checkUnauthenticatedAccess(address, { ...key, [optIn]: "0" }), /Refusing to start/, address);
+		assert.throws(() => checkUnauthenticatedAccess(address, { ...key, [optIn]: "typo" }), /Refusing to start/, address);
+		assert.equal(checkUnauthenticatedAccess(address, { ...key, [optIn]: "1" }), true, address);
+		// The hosted server: a public bind, and no key of its own.
+		assert.equal(checkUnauthenticatedAccess(address, {}), false, address);
 	}
 });
 
