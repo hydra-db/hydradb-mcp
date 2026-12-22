@@ -256,11 +256,20 @@ test("with a collection and no graph collection, graph tools stay in that collec
 	for (const [name, args] of [
 		["hydradb_graph_query", { query: "RETURN 1", collection: "default" }],
 		["hydradb_graph_admin", { action: "drop_collection", collection: "default" }],
+		["hydradb_graph_admin", { action: "create_database" }],
 	] as const) {
 		const refused = await callTool(name, args);
-		assert.match(refused.text, /cannot use collection "default"/);
+		assert.match(refused.text, /cannot use collection "default"|cannot create a database/);
 		assert.deepEqual(refused.calls, []);
 	}
+});
+
+test("the configured collection is the graph default with only a graph database set", async (t) => {
+	const { HYDRADB_DATABASE: _, ...env } = SERVER_ENV;
+	const scope = { HYDRADB_GRAPH_DATABASE: "own-graph", HYDRADB_COLLECTION: "own-col" };
+	const { callTool } = await start(t, { ...env, ...scope });
+	const { calls, text } = await callTool("hydradb_graph_query", { query: "RETURN 1" });
+	assert.ok(calls.length > 0 && calls.every((call) => call.text.includes("own-col")), text);
 });
 
 test("a configured database that does not exist is reported, and no other name is shown", async (t) => {

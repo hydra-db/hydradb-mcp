@@ -372,8 +372,8 @@ export function resolveRequestCredentials(
 	// Without a key of its own, a caller gets what the operator configured and no
 	// more: a `database` or `collection` argument is held to the same rule as the
 	// headers above. With no HYDRADB_DATABASE there is no configured limit to apply.
-	const confinedByServer =
-		!callerAuthenticated && database !== "" && !flag(env.HYDRADB_MCP_ALLOW_ALL_DATABASES, false);
+	const keylessLimits = !callerAuthenticated && !flag(env.HYDRADB_MCP_ALLOW_ALL_DATABASES, false);
+	const confinedByServer = keylessLimits && database !== "";
 
 	const limits = confinedByServer
 		? { allowedDatabases: [database], allowedCollections: collection ? [collection] : undefined }
@@ -406,7 +406,7 @@ export function resolveRequestCredentials(
 				database,
 				callerAuthenticated,
 				identity,
-				confinedByServer ? collection : undefined,
+				keylessLimits ? collection : undefined,
 			),
 		},
 	};

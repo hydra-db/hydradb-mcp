@@ -50,7 +50,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   set. Before, the `database` and `collection` arguments of a tool could name any
   other one. Such a request also can no longer change connectors. When only
   `HYDRADB_COLLECTION` is set, the graph tools use that collection and not
-  `default` (to keep `default`, set `HYDRADB_GRAPH_COLLECTION=default`). A caller that
+  `default` (to keep `default`, set `HYDRADB_GRAPH_COLLECTION=default`). A connection that is
+  limited to a collection, OAuth included, can no longer create a graph database
+  with `hydradb_graph_admin`. A caller that
   sends its own key, the hosted server and stdio do not change. To restore the
   old behavior, set `HYDRADB_MCP_ALLOW_ALL_DATABASES=1`.
 - `cross-spawn` in the lockfile moves from 7.0.6 to 7.1.2, past

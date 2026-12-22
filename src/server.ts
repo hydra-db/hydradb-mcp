@@ -3874,6 +3874,15 @@ export function createHydraDBServer(
 		logger.debug(`${TOOL_NAMES.GRAPH_ADMIN}: ${args.action} ${database}`);
 
 		if (args.action === "create_database") {
+			// The same rule as hydradb_database_create: a whole database is wider
+			// than the one collection this connection may use.
+			if (hydra.allowedCollections) {
+				throw new Error(
+					"This connection is confined to a collection and cannot create a database. Nothing was created. " +
+						(hydra.confinedByServer ? SERVER_CONFINEMENT : "Reconnect with wider access."),
+				);
+			}
+
 			const res = await hydra.graph.createDatabase(database, { signal });
 
 			return structuredResult(
