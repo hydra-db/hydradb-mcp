@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import type { JsonValue } from "./adapters.js";
 
 /**
  * Stored text on a line the server writes (a title, a metadata value, a
@@ -6,6 +7,21 @@ import { randomBytes } from "node:crypto";
  */
 export function oneLine(text: string): string {
 	return text.replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, " ");
+}
+
+/** JSON for `value` on one line: JSON itself leaves some line separators unescaped. */
+export function jsonText(value: JsonValue): string {
+	return JSON.stringify(value).replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
+/**
+ * An id as the text output shows it. An id is an exact lookup key, so it is
+ * never changed as `oneLine` changes a title. One that cannot be read back from
+ * a line or from `[id: …]` becomes a JSON string, and so does one that starts
+ * with a double quote: a shown id is JSON exactly when it starts with one.
+ */
+export function idText(id: string): string {
+	return /^[\s"]|[\]\p{Cc}\p{Cs}\p{Zl}\p{Zp}]|\s$/u.test(id) ? jsonText(id) : id;
 }
 
 /** The first `max` UTF-16 units, less one when the cut would split a character. */

@@ -32,6 +32,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A line break in a title, a metadata value or a relation no longer starts a new
   line in the text of `hydradb_query`, `hydradb_list`, `hydradb_relations` and
   `hydradb_subgraph`. It is shown as a space.
+- An id with a line break or `]` stays on one line and can be read back exactly.
+  The text shows it as a JSON string in double quotes. Ordinary ids and
+  `structuredContent` are the same.
 - A trimmed `hydradb_query` body no longer ends with half of an emoji.
 
 ### Security

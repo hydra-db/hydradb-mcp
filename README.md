@@ -265,7 +265,11 @@ resolve the collection before inspecting. Explicit scope is never widened.
 Stored text is printed unchanged between two marker lines, `<<<source TOKEN` and
 `TOKEN>>>`. The token is random and new for each answer. The lines outside the
 markers hold the result headers, ids, scores and sources. A line break in a
-title, a metadata value or a relation is shown as a space. With
+title, a metadata value or a relation is shown as a space. An id is never
+changed: an id that holds a line break, another control character or `]`, or
+that starts with a double quote or has a space at its start or end, is shown as a
+JSON string in double quotes. Decode it to get the exact id. Any other id is
+exact as shown. With
 `response_format: "markdown"`, one pair of markers holds the full Markdown text,
 so the results inside it are not marked one by one.
 

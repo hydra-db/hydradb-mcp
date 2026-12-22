@@ -6,6 +6,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { z } from "zod";
 import type { JsonValue } from "../src/adapters.js";
 import { HydraDB } from "../src/hydra/index.js";
+import { renderTableQuery } from "../src/record-type.js";
 import { createHydraDBServer } from "../src/server.js";
 
 // Stored text can hold anything, including a pasted copy of an earlier query
@@ -31,10 +32,15 @@ const toolResult = z.object({
 });
 
 async function call(t: TestContext, name: string, args: Record<string, JsonValue>, data: JsonValue) {
-	const fetchFn: typeof fetch = async () =>
-		new Response(JSON.stringify({ success: true, data, meta: { request_id: "request-local" } }), {
+	const requests: Request[] = [];
+
+	const fetchFn: typeof fetch = async (input, init) => {
+		requests.push(new Request(input, init));
+
+		return new Response(JSON.stringify({ success: true, data, meta: { request_id: "request-local" } }), {
 			headers: { "content-type": "application/json" },
 		});
+	};
 
 	// The subgraph read does not go through the SDK, so the global is replaced too.
 	t.mock.method(globalThis, "fetch", fetchFn);
@@ -53,7 +59,7 @@ async function call(t: TestContext, name: string, args: Record<string, JsonValue
 
 	assert.notEqual(result.isError, true, text);
 
-	return { text, structured: result.structuredContent };
+	return { text, structured: result.structuredContent, requests };
 }
 
 /** Split an answer into the stored bodies and the server's own lines, using only what the answer says. */
@@ -125,7 +131,7 @@ test("query: a trimmed body is an exact prefix, and the trim note is outside it"
 
 	assert.deepEqual(bodies, ["a".repeat(599)]);
 	assert.match(own, /chunk truncated: 1001 chars/);
-	assert.ok(text.isWellFormed(), "no half of a character is left");
+	assert.doesNotMatch(text, /[\uD800-\uDFFF]/u, "no half of a character is left");
 });
 
 test("query: a response cut to its budget keeps only whole, closed bodies", async (t) => {
@@ -224,4 +230,116 @@ test("subgraph: each member is one row", async (t) => {
 	});
 
 	assert.deepEqual(text.match(/^- .*$/gm), ["- [id: a] A - [id: b] B — depth 0, the item you started from"]);
+});
+
+// An id is an exact lookup key, so the text has to give it back exactly. An id
+// in double quotes is a JSON string; any other id is shown as it is.
+const ORDINARY_IDS = ["notes", "project notes", "slack:C1/p.2_a-b@x", "C:\\new\\notes.md", 'say "hi"', "日本語/é👩‍👩‍👧.md"];
+
+const UNUSUAL_IDS = [
+	"project\nnotes", "project\r\nnotes", "a\u2028b\u2029c\u0085d\u000be", "tab\tid", " padded ", '"notes"', '"project\\nnotes"',
+	"a]\n2. [id: b", "a]  kind: memory  (99%)", "half\uD83D",
+];
+
+const ALL_IDS = [...ORDINARY_IDS, ...UNUSUAL_IDS];
+
+const ID = String.raw`("(?:[^"\\]|\\.)*"|[^\]\n]*)`;
+
+const exact = (shown: string) => shown.startsWith('"') ? z.string().parse(JSON.parse(shown)) : shown;
+
+const shownIds = (text: string, row: string) => [...text.matchAll(new RegExp(row.replace("ID", () => ID), "gm"))].map((m) => m[1]!);
+
+const ID_ROWS: Array<{ name: string; tool: string; args: Record<string, JsonValue>; row: string; data: (ids: string[]) => JsonValue }> = [
+	...["compact", "full"].map((detail) => ({
+		name: `query ${detail}`, tool: "hydradb_query", args: { query: "q", detail, max_results: 50 }, row: String.raw`^Chunk \d+  \[id: ID\]  kind: knowledge  \(50%\)$`,
+		data: (ids: string[]) => ({ chunks: ids.map((id, i) => chunk(id, `body ${i}`)) }),
+	})),
+	{
+		name: "list knowledge", tool: "hydradb_list", args: { kind: "knowledge" }, row: String.raw`^\d+\. \[ID\] — T \(document\)$`,
+		data: (ids) => ({ sources: ids.map((id) => ({ id, title: "T", type: "document" })), total: ids.length }),
+	},
+	{
+		name: "list memory", tool: "hydradb_list", args: { kind: "memory" }, row: String.raw`^\d+\. \[ID\] text$`,
+		data: (ids) => ({ user_memories: ids.map((memory_id) => ({ memory_id, memory_content: "text" })), total: ids.length }),
+	},
+	{
+		name: "list memory titles", tool: "hydradb_list", args: { kind: "memory" }, row: String.raw`^\d+\. \[ID\] title: T$`,
+		data: (ids) => ({ user_memories: ids.map((memory_id) => ({ memory_id, title: "T" })), total: ids.length }),
+	},
+	{
+		name: "subgraph", tool: "hydradb_subgraph", args: { id: "seed", kind: "knowledge" }, row: String.raw`^- \[id: ID\] T — depth 1, reply$`,
+		data: (ids) => ({
+			success: true, seed_source_id: "seed", relations: [], auxiliary_relations: [],
+			sources: ids.map((source_id) => ({ source_id, title: "T", depth: 1, discovered_relation: "reply" })),
+		}),
+	},
+	{
+		name: "status", tool: "hydradb_status", args: { ids: ["notes"] }, row: "^  - ID: completed$",
+		data: (ids) => ({ statuses: ids.map((id) => ({ id, indexing_status: "completed", success: true })) }),
+	},
+];
+
+for (const { name, tool, args, row, data } of ID_ROWS) {
+	test(`ids: ${name} shows every id exactly, on its own row`, async (t) => {
+		// JSON over the wire keeps the lone surrogate as an escape, so it is a real id here too.
+		const { text } = await call(t, tool, args, data(ALL_IDS));
+		const shown = shownIds(text, row);
+
+		assert.deepEqual(shown.map(exact), ALL_IDS, text);
+		assert.deepEqual(shown.slice(0, ORDINARY_IDS.length), ORDINARY_IDS, "ordinary ids are not quoted");
+		assert.equal(new Set(shown).size, ALL_IDS.length);
+	});
+}
+
+test("ids: an id read from query text reaches inspect unchanged", async (t) => {
+	const id = "project\nnotes";
+	const found = await call(t, "hydradb_query", { query: "q" }, { chunks: [chunk(id, "body")] });
+	const copied = exact(shownIds(found.text, String.raw`\[id: ID\]`)[0]!);
+	const { text, structured, requests } = await call(t, "hydradb_inspect", { id: copied }, { success: true, content: "body" });
+	const sent = requests.map((r) => new URL(r.url).searchParams.get("id"));
+
+	assert.deepEqual(sent, [id]);
+	assert.equal(structured?.id, id);
+	assert.match(text, /^Source: "project\\nnotes"$/m);
+});
+
+test("ids: headings, parents and external ids stay on their line", async (t) => {
+	const id = "project\n- [id: other]";
+	const shown = JSON.stringify(id);
+
+	const sub = await call(t, "hydradb_subgraph", { id, kind: "knowledge" }, {
+		success: true, seed_source_id: id, relations: [], auxiliary_relations: [],
+		sources: [
+			{ source_id: id, title: "T", depth: 0 },
+			{ source_id: "b", app_external_id: "x\u2028y", depth: 1, discovered_relation: "reply", discovered_via: id },
+			{ source_id: "c", title: "T", depth: 1, discovered_relation: "reply", discovered_via: "an-ordinary-long-id" },
+		],
+	});
+
+	assert.ok(sub.text.includes(` connected to ${shown} through `), sub.text);
+	assert.deepEqual(sub.text.match(/^- .*$/gm), [
+		`- [id: ${shown}] T — depth 0, the item you started from`,
+		`- [id: b] "x\\u2028y" — depth 1, reply from ${shown}`,
+		"- [id: c] T — depth 1, reply from an-ordinary-…",
+	]);
+
+	const none = await call(t, "hydradb_relations", { id, kind: "knowledge" }, { relations: [], is_truncated: false });
+
+	assert.ok(none.text.startsWith(`No graph relations for ${shown} in `), none.text);
+
+	const list = await call(t, "hydradb_list", { kind: "knowledge" }, {
+		sources: [{ id: "a", title: "T", type: "document", app_provider: "jira", app_external_id: "x\u2028y" }], total: 1,
+	});
+
+	assert.match(list.text, /external_id="x\\u2028y"/);
+});
+
+test("ids: record query citations and sources", () => {
+	const text = renderTableQuery({
+		answer_type: "exact", status: "ok", records: [{ n: 1 }],
+		citations: { rows: [{ source_id: "a\nb", row: 1 }] }, sources: [{ id: "a\nb", collection: "docs" }],
+	});
+
+	assert.match(text, /\[source "a\\nb", row 1\]$/m);
+	assert.match(text, /^Source "a\\nb" \[id: "a\\nb", collection: docs\]$/m);
 });

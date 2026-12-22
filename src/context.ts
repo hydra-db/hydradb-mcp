@@ -1,7 +1,7 @@
 import type { HydraDB as SDK } from "@hydradb/sdk";
 import { z } from "zod";
 
-import { cut, oneLine, storedTextMarkers } from "./stored-text.js";
+import { cut, idText, jsonText, oneLine, storedTextMarkers } from "./stored-text.js";
 
 /**
  * The renderer reads SDK payloads directly.
@@ -536,9 +536,9 @@ function render(
 
 		// The family, so the id can go to a tool that takes `kind` (OSS-121).
 		const kind = chunkKind(chunk.sourceType);
-		lines.push(oneLine(`Chunk ${rendered}${chunkId ? `  [id: ${chunkId}]` : ""}${kind ? `  kind: ${kind}` : ""}${score}`));
+		lines.push(oneLine(`Chunk ${rendered}${chunkId ? `  [id: ${idText(chunkId)}]` : ""}${kind ? `  kind: ${kind}` : ""}${score}`));
 
-		if (chunk.collection) lines.push(oneLine(`Collection: ${JSON.stringify(chunk.collection)}`));
+		if (chunk.collection) lines.push(`Collection: ${jsonText(chunk.collection)}`);
 
 		const meta = chunk.additionalMetadata ?? {};
 		const title =
