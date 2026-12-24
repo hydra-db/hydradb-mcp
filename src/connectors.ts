@@ -365,7 +365,9 @@ export class ConnectorTools {
 		// Refuse every scoped mutation so a concurrent destination change cannot cross the grant.
 		if (this.scoped) {
 			throw new ConnectorScopeNotAllowedError(
-				"Scoped OAuth connections cannot modify connectors. Use an organization-wide connection.",
+				this.hydra.confinedByServer
+					? "A request with no API key cannot modify connectors on this server. Send your own API key."
+					: "Scoped OAuth connections cannot modify connectors. Use an organization-wide connection.",
 			);
 		}
 	}
