@@ -1074,13 +1074,17 @@ For stdio, set the variables in the `env` block of your client's server config:
 | `user_id` | The user the API key belongs to, when it has one |
 | `api_key_id` | The key's public id (the part before the `.`), never the secret |
 | `is_internal` | `true` when the key's user or the workspace owner has a HydraDB-internal email domain |
+| `workspace_unknown_reason` | Only when `workspace_id` is absent, and why. `key_rejected`: HydraDB answered 401, so the key is malformed, revoked or not a key. `no_answer`: no HydraDB answer reached the call, for example because it asked for a database outside an OAuth connection's scope and was refused before any request, and this server process had no account for the key from the last 10 minutes. `no_account_headers`: HydraDB answered without naming the account |
 | `$mcp_source`, `$geoip_disable` | `posthog_mcp_analytics` (PostHog needs it), and `true` (no location lookup from the sender's IP address) |
 
 The workspace, user, key id and `is_internal` come from HydraDB itself: it
 names the account behind the key in headers on its answers to the MCP server's
 requests. The server keeps the last account per key for 10 minutes, so a call
-refused before it reaches HydraDB is still attributed. When HydraDB has not
-named one, these properties are absent.
+refused before it reaches HydraDB is still attributed. Each server process
+keeps its own, so on a hosted deployment with several replicas such a call is
+attributed only when it reaches a replica that served the key before. When no
+account is known, these properties are absent and `workspace_unknown_reason`
+says why.
 
 The event's `distinct_id` is the key's user id, which makes the event part of
 that person. A key with no user uses the workspace id, and an unattributed call

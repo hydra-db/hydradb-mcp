@@ -36,8 +36,9 @@ export interface ApiAccount {
 	isInternal?: boolean;
 }
 
-/** What one tool call's HydraDB answers said: the last request id and the caller's account. */
+/** What one tool call's HydraDB answers said: whether there was one, the last request id and the caller's account. */
 export interface ApiTrace {
+	answered?: boolean;
 	requestId?: string;
 	account?: ApiAccount;
 }
@@ -63,6 +64,7 @@ function noteAnswer(headers: Headers): void {
 
 	if (trace == null) return;
 
+	trace.answered = true;
 	trace.requestId = headerId(headers, "x-request-id");
 
 	const workspaceId = headerId(headers, "x-hydradb-workspace-id");

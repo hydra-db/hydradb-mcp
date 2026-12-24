@@ -271,8 +271,9 @@ type RpcRequest = { jsonrpc: "2.0"; id: number; method: string; params: Record<s
 /**
  * The hosted entry point on a free port, in front of a HydraDB stand-in that
  * answers like the real API: `answer`'s status and body, a request id, and on
- * MCP requests the caller's account. CANARY_KEY has a user; OTHER_KEY has
- * none. `post` sends one JSON-RPC body with the given extra headers and key.
+ * MCP requests it does not refuse with 401, the caller's account. CANARY_KEY
+ * has a user; OTHER_KEY has none. `post` sends one JSON-RPC body with the
+ * given extra headers and key.
  */
 async function hostedWith(
 	t: TestContext,
@@ -286,16 +287,16 @@ async function hostedWith(
 
 		const canary = req.headers.authorization === `Bearer ${CANARY_KEY}`;
 		const headers: http.OutgoingHttpHeaders = { "content-type": "application/json", "X-Request-ID": REQUEST_ID };
+		const { status, body } = answer();
 
-		if (req.headers["x-hydradb-source"] === "mcp") {
+		// A rejected key has no account to name.
+		if (req.headers["x-hydradb-source"] === "mcp" && status !== 401) {
 			headers["X-HydraDB-Workspace-Id"] = canary ? "ws_canary1" : "ws_other22";
 			headers["X-HydraDB-Api-Key-Id"] = apiKeyId(canary ? CANARY_KEY : OTHER_KEY);
 			headers["X-HydraDB-Internal"] = canary ? "false" : "true";
 
 			if (canary) headers["X-HydraDB-User-Id"] = "user-7a1";
 		}
-
-		const { status, body } = answer();
 
 		res.writeHead(status, headers).end(JSON.stringify(body));
 	});
@@ -423,6 +424,7 @@ test("a hosted tool call is attributed to the key's account and the PostHog requ
 	assert.equal(refused.properties.$mcp_error_type, "Error");
 	assert.equal(refused.distinct_id, "user-7a1");
 	assert.equal(refused.properties.workspace_id, "ws_canary1");
+	assert.equal(refused.properties.workspace_unknown_reason, undefined, "the remembered account names it");
 	assert.equal(refused.properties.request_id, undefined, "no API request, no request id");
 	assert.equal(refused.properties.mcp_session_id, answered.properties.mcp_session_id, "one client connection's calls share a session");
 
@@ -469,6 +471,63 @@ test("a hosted hydradb_connector_connect call is attributed to the key's account
 	assert.equal(event.properties.request_id, REQUEST_ID);
 	assert.deepEqual(event.properties.$groups, { workspace: "ws_canary1" });
 	assertNoLeak(JSON.stringify(sent), true);
+});
+
+test("a hosted call with no account says why: a rejected key, or no answer and nothing remembered", async (t) => {
+	const sent: Sent[] = [];
+	const telemetry = new Telemetry(config("http"), recordingFetch(sent));
+	let rejected = false;
+
+	const { post } = await hostedWith(t, telemetry, () =>
+		rejected
+			? { status: 401, body: { error: { code: "UNAUTHORIZED", message: CANARY_UPSTREAM } } }
+			: { status: 200, body: { success: true, data: { chunks: [] } } },
+	);
+
+	// OTHER_KEY's first call is refused before any API request, so nothing names its account.
+	const listBoth: RpcRequest = {
+		jsonrpc: "2.0",
+		id: 1,
+		method: "tools/call",
+		params: { name: "hydradb_list", arguments: { kind: "knowledge", ids: [CANARY_QUERY], source_ids: [CANARY_DB] } },
+	};
+
+	assert.equal(await post(listBoth, claudeCode(OTHER_KEY), OTHER_KEY), 200);
+	rejected = true;
+	assert.equal(await post(queryCall(2), claudeCode(CANARY_KEY)), 200);
+	await telemetry.shutdown();
+
+	const [refused, unauthorized] = sent.flatMap((request) => request.body.batch);
+
+	for (const event of [refused, unauthorized]) {
+		assertAllowed(event);
+		assert.equal(event.properties.workspace_id, undefined);
+		assert.equal(event.properties.is_internal, undefined);
+		assert.equal(event.distinct_id, event.session_id, "an unattributed call counts for its session");
+	}
+
+	assert.equal(refused.properties.workspace_unknown_reason, "no_answer");
+	assert.equal(refused.properties.request_id, undefined);
+	assert.equal(unauthorized.properties.workspace_unknown_reason, "key_rejected");
+	assert.equal(unauthorized.properties.$mcp_error_status, 401);
+	assert.equal(unauthorized.properties.hydradb_error_code, "UNAUTHORIZED");
+	assertNoLeak(JSON.stringify(sent), true);
+});
+
+test("an answer that names no account is told apart from no answer", () => {
+	const telemetry = new Telemetry(config(), () => new Promise<Response>(() => {}));
+	const call = { tool: "hydradb_query", startedAt: Date.now(), durationMs: 1 };
+
+	telemetry.captureToolCall({ ...call, answered: true, requestId: REQUEST_ID });
+	telemetry.captureToolCall({ ...call, answered: true, errorType: "api_4xx", errorStatus: 404 });
+	telemetry.captureToolCall({ ...call, answered: true, account: { workspaceId: "ws_canary1", isInternal: false } });
+
+	const [unnamed, unnamedFailure, named] = telemetry.pending();
+
+	assert.equal(unnamed.properties.workspace_unknown_reason, "no_account_headers");
+	assert.equal(unnamedFailure.properties.workspace_unknown_reason, "no_account_headers");
+	assert.equal(named.properties.workspace_unknown_reason, undefined);
+	assert.equal(named.properties.workspace_id, "ws_canary1");
 });
 
 test("event properties pass the shared sanitizer", () => {
