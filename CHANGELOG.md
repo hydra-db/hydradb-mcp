@@ -11,8 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - With no API key, the stdio server's setup choice installs SelfGraph with
   `pip install "selfgraph[mcp,kuzu]"`. Before, it said `selfgraph[mcp]`, and
-  that install fails. The hosted no-account line now also says: "The database
-  is free for 30 days. Claim it to keep it."
+  that install fails. The hosted no-account line now tells the user to claim
+  the database before the deadline shown by setup.
 
 - The HTTP server's `401` without credentials also names the command that creates
   a claimable database and a key with no account:
