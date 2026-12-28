@@ -39,6 +39,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Breaking for single-tenant Docker:** the HTTP server refuses to start when it
+  holds an API key and `BIND_ADDRESS` is not a loopback address. The Docker image
+  always binds `0.0.0.0`. To start it, publish the port on your machine only
+  (`-p 127.0.0.1:8080:8080`) and set `HYDRADB_MCP_ALLOW_UNAUTHENTICATED=1`. Before,
+  the server printed a warning, and the documented command published the port on
+  every network interface. A server with no key in its environment does not change.
+- On an HTTP server that holds an API key (single-tenant), a request with no key
+  can now use only `HYDRADB_DATABASE`, and only `HYDRADB_COLLECTION` when that is
+  set. Before, the `database` and `collection` arguments of a tool could name any
+  other one. Such a request also can no longer change connectors. When only
+  `HYDRADB_COLLECTION` is set, the graph tools use that collection and not
+  `default` (to keep `default`, set `HYDRADB_GRAPH_COLLECTION=default`). A connection that is
+  limited to a collection, OAuth included, can no longer create a graph database
+  with `hydradb_graph_admin`. A caller that
+  sends its own key, the hosted server and stdio do not change. To restore the
+  old behavior, set `HYDRADB_MCP_ALLOW_ALL_DATABASES=1`.
 - `cross-spawn` in the lockfile moves from 7.0.6 to 7.1.2, past
   GHSA-ghv9-86vm-4v8m. It comes in through `@modelcontextprotocol/sdk`.
 
