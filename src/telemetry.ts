@@ -68,6 +68,8 @@ export interface ToolCall {
 	clientVersion?: string;
 	protocolVersion?: string;
 	userAgent?: string;
+	/** Whether HydraDB answered any request this call made. */
+	answered?: boolean;
 	/** The id HydraDB gave the call's last API request: the join key to its logs. */
 	requestId?: string;
 	/** The caller's account, as HydraDB named it in its answers to this call. */
@@ -101,10 +103,26 @@ export const TELEMETRY_PROPERTIES = [
 	"user_id",
 	"api_key_id",
 	"is_internal",
+	"workspace_unknown_reason",
 	"$groups",
 ] as const;
 
 type PropertyName = (typeof TELEMETRY_PROPERTIES)[number];
+
+/**
+ * Why an event names no account. `key_rejected`: HydraDB answered 401, so the
+ * key is malformed, revoked or not a key. `no_answer`: HydraDB answered none of
+ * the call's requests, or the call made none (refused, or answered by the
+ * server itself), and this process had no account for the key from the last
+ * 10 minutes. `no_account_headers`: HydraDB answered without naming the account.
+ */
+type WorkspaceUnknownReason = "key_rejected" | "no_answer" | "no_account_headers";
+
+function workspaceUnknownReason(call: ToolCall): WorkspaceUnknownReason {
+	if (!call.answered) return "no_answer";
+
+	return call.errorStatus === 401 ? "key_rejected" : "no_account_headers";
+}
 
 type EventProperties = Partial<Record<PropertyName, string | number | boolean | { workspace: string }>>;
 
@@ -516,6 +534,7 @@ export class Telemetry {
 			["user_id", account?.userId],
 			["api_key_id", account?.apiKeyId],
 			["is_internal", account?.isInternal],
+			["workspace_unknown_reason", account == null ? workspaceUnknownReason(call) : undefined],
 			["$groups", account == null ? undefined : { workspace: account.workspaceId }],
 		];
 

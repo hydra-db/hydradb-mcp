@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A `$mcp_tool_call` without `workspace_id` says why in
+  `workspace_unknown_reason`: `key_rejected` (HydraDB answered 401),
+  `no_answer` (no HydraDB answer reached the call, and this server process had
+  no account for the key from the last 10 minutes), or `no_account_headers`
+  (HydraDB answered without naming the account). Before, the account
+  properties were only absent.
+
 ### Changed
 
 - With no API key, the stdio server's setup choice installs SelfGraph with
