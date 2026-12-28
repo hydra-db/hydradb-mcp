@@ -326,8 +326,9 @@ export function resolveRequestCredentials(
 			message:
 				"Missing Hydra DB credentials. Send `Authorization: Bearer <api-key>` " +
 				"(or the `X-HydraDB-Api-Key` header). No key yet? Run `npx -y @hydradb/setup@latest init -y " +
-				"--agent generic --claimable` in your project: it creates a claimable database and a key, with no " +
-				"account needed first. With an account, get a key at https://dashboard.hydradb.com/keys.",
+				"--agent generic --claimable --email <address>` in your project, with the " +
+				"person's own email: it creates a claimable database and a key, with no account needed first. Unclaimed, " +
+				"the database is deleted after 3 days. With an account, get a key at https://dashboard.hydradb.com/keys.",
 		};
 	}
 

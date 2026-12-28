@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.1] - 2026-12-28
+
+### Fixed
+
+- The no-account setup command in the no-key messages and the README has
+  `--email <address>`. The setup tool makes no database without it since 0.3.7.
+- The no-key message says that an unclaimed database is deleted after 3 days. It
+  said 30 days, which is no longer true for a new database.
+
 ## [1.12.0] - 2026-12-28
 
 ### Changed

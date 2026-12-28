@@ -572,9 +572,9 @@ Checks whether ingested sources have finished indexing.
 
 ### Get Your Credentials
 
-No account yet? Run `npx -y @hydradb/setup@latest init -y --agent generic --claimable` in your project. It creates a
-claimable database and writes `HYDRADB_API_KEY` and `HYDRADB_DATABASE` to the project's env file. Claim the database
-later to keep it.
+No account yet? Run `npx -y @hydradb/setup@latest init -y --agent generic --claimable --email <address>` in your project, with
+your own email address. It creates a claimable database and writes `HYDRADB_API_KEY` and `HYDRADB_DATABASE` to the
+project's env file. Claim the database within 3 days to keep it. After that it is deleted.
 
 With an account:
 

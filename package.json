@@ -1,6 +1,6 @@
 {
   "name": "@hydradb/mcp",
-  "version": "1.12.0",
+  "version": "1.12.1",
   "mcpName": "com.hydradb/mcp",
   "description": "MCP server for Hydra DB: State-of-the-art agentic memory with recall, ingest, and knowledge graph context",
   "license": "Apache-2.0",
