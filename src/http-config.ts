@@ -17,14 +17,15 @@
  * reads it from the environment via {@link file://./config.ts}; a hosted server
  * cannot, because one env-configured key would make every user share one
  * account. So the header path is the substantive new surface, and it falls back
- * to the environment only to keep the single-tenant self-hosting story (set the
- * env, expose the port, done) working unchanged.
+ * to the environment only for a single-tenant self-host. A request that runs on
+ * that fallback stays in the operator's configured database.
  */
 
 import type { OAuthConfig } from "./oauth.js";
 import { resolveOAuthConfig } from "./oauth.js";
 import {
 	type EnvSource,
+	flag,
 	type GraphConfig,
 	nonNegativeInt,
 	positiveInt,
@@ -139,6 +140,37 @@ export function resolveHttpServerConfig(env: EnvSource = process.env): HttpServe
 	};
 }
 
+/** `localhost`, `127.0.0.0/8` or `::1`. Any other bind address can be reached from another machine. */
+const LOOPBACK_ADDRESS = /^(localhost|127(\.\d{1,3}){3}|::1)$/i;
+
+/**
+ * Refuse to start when the server can be reached from another machine AND holds
+ * an API key, unless the operator opts in.
+ *
+ * Every request with no key of its own runs under that key, and the Host
+ * allowlist is not authentication. A warning is not enough: `docker run -d`
+ * hides it. Inside a container this process cannot see how the port was
+ * published, so a published-to-loopback container needs the opt-in too.
+ *
+ * Returns whether the operator opted in to that combination.
+ */
+export function checkUnauthenticatedAccess(bindAddress: string, env: EnvSource = process.env): boolean {
+	const apiKey = readEnv(env, "HYDRADB_API_KEY", "HYDRA_DB_API_KEY", noopWarn);
+
+	if (!apiKey || LOOPBACK_ADDRESS.test(bindAddress)) return false;
+
+	if (flag(env.HYDRADB_MCP_ALLOW_UNAUTHENTICATED, false)) return true;
+
+	throw new Error(
+		`Refusing to start: HYDRADB_API_KEY is set and BIND_ADDRESS=${bindAddress} is not a loopback address, so ` +
+			"anyone who can reach this port could use your account with no key. Choose one: " +
+			"(1) unset HYDRADB_API_KEY, so each caller sends its own key; " +
+			"(2) set BIND_ADDRESS=127.0.0.1 (not in Docker); " +
+			"(3) if only people you trust can reach the port, for example with " +
+			"`docker run -p 127.0.0.1:8080:8080`, set HYDRADB_MCP_ALLOW_UNAUTHENTICATED=1. See SECURITY.md.",
+	);
+}
+
 // --- Per-request tenant credentials ---
 
 /**
@@ -185,6 +217,8 @@ export interface RequestCredentials {
 	allowedDatabases?: string[];
 	/** Collections a per-call override may name; absent means any. */
 	allowedCollections?: string[];
+	/** The allowed lists above come from this server's environment, not from an OAuth grant. */
+	confinedByServer: boolean;
 	baseUrl?: string;
 	timeoutSeconds?: number;
 	maxRetries?: number;
@@ -239,8 +273,9 @@ function bearerToken(authorization: string | undefined): string | undefined {
  *     the request's own database, never the operator's `HYDRADB_GRAPH_DATABASE`.
  *   - When there is no key header, the request is unauthenticated and falls back
  *     entirely to the operator's env credentials — the single-tenant self-host
- *     case, identical to the stdio server. A hosted, multi-tenant process sets
- *     no tenant env, so such a request is refused (401).
+ *     case. Its tool calls may name only the operator's configured database (and
+ *     collection), unless HYDRADB_MCP_ALLOW_ALL_DATABASES is on. A hosted,
+ *     multi-tenant process sets no tenant env, so such a request is refused (401).
  *
  * Resolving field-by-field instead would let a caller's key pair with the
  * operator's database (or graph namespace), mixing two identities into one
@@ -334,6 +369,16 @@ export function resolveRequestCredentials(
 			? headerValue(headers, HEADER_COLLECTION)
 			: envCollection;
 
+	// Without a key of its own, a caller gets what the operator configured and no
+	// more: a `database` or `collection` argument is held to the same rule as the
+	// headers above. With no HYDRADB_DATABASE there is no configured limit to apply.
+	const keylessLimits = !callerAuthenticated && !flag(env.HYDRADB_MCP_ALLOW_ALL_DATABASES, false);
+	const confinedByServer = keylessLimits && database !== "";
+
+	const limits = confinedByServer
+		? { allowedDatabases: [database], allowedCollections: collection ? [collection] : undefined }
+		: identity;
+
 	// Operator-owned transport knobs. Same env vars, same parsing as resolveConfig.
 	const baseUrl = readEnv(env, "HYDRADB_BASE_URL", "HYDRA_DB_BASE_URL", noopWarn);
 	const timeoutSeconds = positiveInt(env.HYDRADB_TIMEOUT_SECONDS);
@@ -345,10 +390,11 @@ export function resolveRequestCredentials(
 			apiKey,
 			database,
 			...(collection ? { collection } : {}),
-			...(identity?.allowedDatabases ? { allowedDatabases: identity.allowedDatabases } : {}),
-			...(identity?.allowedCollections
-				? { allowedCollections: identity.allowedCollections }
+			...(limits?.allowedDatabases ? { allowedDatabases: limits.allowedDatabases } : {}),
+			...(limits?.allowedCollections
+				? { allowedCollections: limits.allowedCollections }
 				: {}),
+			confinedByServer,
 			...(baseUrl != null ? { baseUrl } : {}),
 			...(timeoutSeconds != null ? { timeoutSeconds } : {}),
 			...(maxRetries != null ? { maxRetries } : {}),
@@ -360,6 +406,7 @@ export function resolveRequestCredentials(
 				database,
 				callerAuthenticated,
 				identity,
+				keylessLimits ? collection : undefined,
 			),
 		},
 	};
@@ -385,6 +432,8 @@ function resolveRequestGraphConfig(
 	database: string,
 	callerAuthenticated: boolean,
 	identity?: ResolvedIdentity,
+	/** The one collection that a request with no key may use, when the operator set one. */
+	onlyCollection?: string,
 ): GraphConfig {
 	// For a caller-authenticated request the fallback database is the request's
 	// own, so `resolveGraphConfig`'s env default is deliberately not consulted.
@@ -401,12 +450,14 @@ function resolveRequestGraphConfig(
 		// tenant, so inheriting it would run one user's graph calls somewhere
 		// they never approved and everyone else can reach.
 		// For an unauthenticated request, client headers are ignored and the
-		// operator's graph collection is strictly enforced.
+		// operator's graph collection is strictly enforced. When the operator set
+		// a collection and no graph collection, graph calls stay in that one: the
+		// built-in default is not a collection that the operator chose.
 		collection:
 			identity?.collection ??
 			(callerAuthenticated
 				? (headerValue(headers, HEADER_GRAPH_COLLECTION) ?? base.collection)
-				: base.collection),
+				: env.HYDRADB_GRAPH_COLLECTION?.trim() || onlyCollection || base.collection),
 	};
 }
 

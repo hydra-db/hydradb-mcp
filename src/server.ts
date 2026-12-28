@@ -23,6 +23,7 @@ import {
 	HydraDB,
 	HydraWrapperError,
 	markDeadline,
+	ScopeNotAllowedError,
 	assertCollectionAllowed,
 	assertDatabaseAllowed,
 	hasEntries,
@@ -414,6 +415,12 @@ export function legacyToolsEnabled(env: NodeJS.ProcessEnv = process.env): boolea
 export function __resetAliasWarnings() {
 	warnedAliases.clear();
 }
+
+/** Why a request with no API key is confined, for the agent that reads it. */
+const SERVER_CONFINEMENT =
+	"The request has no API key, so this server allows only the database and collection it is " +
+	"configured with. To use another one, send your own API key in the `Authorization` header, or " +
+	"the person who runs this server can set HYDRADB_MCP_ALLOW_ALL_DATABASES=1.";
 
 export interface ServerOptions {
 	/**
@@ -3308,20 +3315,21 @@ export function createHydraDBServer(
 	async function runDatabases(signal?: AbortSignal): Promise<ToolResult> {
 		const defaultDatabase = hydra.database;
 		let databases: string[];
-		let confined = false;
+		const allowed = hydra.allowedDatabases;
+		const confined = allowed != null;
 
-		if (hydra.allowedDatabases) {
-			databases = [...hydra.allowedDatabases];
-			confined = true;
+		if (allowed && !hydra.confinedByServer) {
+			databases = [...allowed];
+
+			// A user approved this connection's default, so it belongs in the list.
+			if (defaultDatabase && !databases.includes(defaultDatabase)) databases.unshift(defaultDatabase);
 		} else {
+			// The list is the API's, and a default it does not name is reported as
+			// missing rather than listed as if it existed. The operator's database
+			// is only a name in the environment, so it is checked here too.
 			const listed = await hydra.databases.list({ signal });
-			databases = (listed.databases ?? listed.tenantIds ?? []).filter(Boolean);
+			databases = (listed.databases ?? listed.tenantIds ?? []).filter((d) => d && (!allowed || allowed.includes(d)));
 		}
-
-		// A confined connection may always use its default, so it belongs in the
-		// list. Otherwise the list is the API's, and a default it does not name
-		// is reported as missing rather than listed as if it existed.
-		if (confined && defaultDatabase && !databases.includes(defaultDatabase)) databases.unshift(defaultDatabase);
 
 		const lines = databases.map(
 			(d) => `  - ${d}${d === defaultDatabase ? "  (default for this connection)" : ""}`,
@@ -3338,8 +3346,10 @@ export function createHydraDBServer(
 					"it does not exist, or this key cannot reach it.";
 
 		const note = confined
-			? "\nThis connection is confined to the database(s) above; any other name is refused. " +
-				"The user chose this when approving the connection."
+			? hydra.confinedByServer
+				? `${missingDefault}\n${SERVER_CONFINEMENT}`
+				: "\nThis connection is confined to the database(s) above; any other name is refused. " +
+					"The user chose this when approving the connection."
 			: `${missingDefault}\nPass \`database\` on any tool to work in another one.`;
 
 		return structuredResult(
@@ -3579,6 +3589,16 @@ export function createHydraDBServer(
 	 * rejecting locally names it, where the remote failure is a bare 400.
 	 */
 	/**
+	 * Whether `name` is the graph database or collection the operator configured
+	 * for requests with no API key. It can differ from the memory one, and it is
+	 * allowed for the graph tools only. An OAuth grant never gets this: there the
+	 * graph collection can be a server default that the user did not approve.
+	 */
+	function isServerGraphDefault(name: string, configured: string): boolean {
+		return hydra.confinedByServer && name === configured;
+	}
+
+	/**
 	 * The graph database a call runs against, checked against the connection's
 	 * allowed set. The graph client does not go through the context client's
 	 * scope(), so the same rule is applied here for every graph tool.
@@ -3586,7 +3606,7 @@ export function createHydraDBServer(
 	function graphDatabase(override?: string): string {
 		const database = requireDatabase(override, graphConfig.database);
 
-		if (database !== hydra.database) {
+		if (database !== hydra.database && !isServerGraphDefault(database, graphConfig.database)) {
 			assertDatabaseAllowed(database, hydra.allowedDatabases);
 		}
 
@@ -3614,7 +3634,8 @@ export function createHydraDBServer(
 	 * it rather than let an unanswerable check read as approval.
 	 */
 	function assertDestructiveScopeExists(action: string): void {
-		if (!hydra.allowedDatabases) return;
+		// With no API key the operator's configured database is itself the boundary.
+		if (!hydra.allowedDatabases || hydra.confinedByServer) return;
 
 		if (hydra.allowedCollections || hydra.collection) return;
 		throw new Error(
@@ -3630,7 +3651,11 @@ export function createHydraDBServer(
 	function graphCollection(override?: string): string {
 		const collection = override?.trim() || graphConfig.collection;
 
-		if (collection && collection !== hydra.collection) {
+		if (
+			collection &&
+			collection !== hydra.collection &&
+			!isServerGraphDefault(collection, graphConfig.collection)
+		) {
 			assertCollectionAllowed(collection, hydra.allowedCollections);
 		}
 
@@ -3849,6 +3874,15 @@ export function createHydraDBServer(
 		logger.debug(`${TOOL_NAMES.GRAPH_ADMIN}: ${args.action} ${database}`);
 
 		if (args.action === "create_database") {
+			// The same rule as hydradb_database_create: a whole database is wider
+			// than the one collection this connection may use.
+			if (hydra.allowedCollections) {
+				throw new Error(
+					"This connection is confined to a collection and cannot create a database. Nothing was created. " +
+						(hydra.confinedByServer ? SERVER_CONFINEMENT : "Reconnect with wider access."),
+				);
+			}
+
 			const res = await hydra.graph.createDatabase(database, { signal });
 
 			return structuredResult(
@@ -3874,7 +3908,7 @@ export function createHydraDBServer(
 			// place an unchecked collection would be irreversible.
 			if (collection !== hydra.collection) {
 				assertDestructiveScopeExists("drop_collection");
-				assertCollectionAllowed(collection, hydra.allowedCollections);
+				graphCollection(collection);
 			}
 
 			await hydra.graph.dropCollection({ database, collection }, { signal });
@@ -4098,7 +4132,18 @@ export function createHydraDBServer(
 		} catch (err) {
 			// A new error, not the caught one: some errors (ZodError) define
 			// `message` as a getter, and assigning to it throws over the real one.
-			throw new Error(restHintsToTools(hydra.redact(err instanceof Error ? err.message : String(err))));
+			const message = err instanceof Error ? err.message : String(err);
+
+			throw new Error(
+				restHintsToTools(
+					hydra.redact(
+						// The error's own text tells the user to approve a wider OAuth grant.
+						hydra.confinedByServer && err instanceof ScopeNotAllowedError
+							? `This connection cannot use ${err.kind} "${err.requested}". ${SERVER_CONFINEMENT}`
+							: message,
+					),
+				),
+			);
 		}
 
 		if (!result.isError) return result;

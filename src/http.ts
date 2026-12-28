@@ -33,6 +33,7 @@ import { isEntryPoint } from "./entrypoint.js";
 import { HydraDB, type HydraConfig, apiKeyId } from "./hydra/index.js";
 import {
 	buildAllowedHosts,
+	checkUnauthenticatedAccess,
 	type HttpServerConfig,
 	jsonRpcError,
 	parseList,
@@ -457,6 +458,7 @@ export function createHttpApp(config: HttpServerConfig, telemetry?: Telemetry): 
 				...(creds.allowedCollections
 					? { allowedCollections: creds.allowedCollections }
 					: {}),
+				confinedByServer: creds.confinedByServer,
 				...(creds.baseUrl != null ? { baseUrl: creds.baseUrl } : {}),
 				...(creds.timeoutSeconds != null
 					? { timeoutSeconds: creds.timeoutSeconds }
@@ -658,11 +660,10 @@ function main(): void {
 	const config = resolveHttpServerConfig();
 
 	// A public bind WITH tenant credentials in the env is the one genuinely
-	// dangerous combination: every unauthenticated request would run under that
-	// account. It is legitimate for a single-tenant self-host, so this warns
-	// rather than refuses — but a multi-tenant operator must see it.
-	const publicBind = config.bindAddress === "0.0.0.0" || config.bindAddress === "::";
-	if (publicBind && (process.env.HYDRADB_API_KEY || process.env.HYDRA_DB_API_KEY)) {
+	// dangerous combination: every unauthenticated request runs under that
+	// account. It is legitimate for a single-tenant self-host, so an operator can
+	// opt in, and then still sees this warning. Without the opt-in this throws.
+	if (checkUnauthenticatedAccess(config.bindAddress)) {
 		banner(
 			"WARNING: HYDRADB_API_KEY is set while binding publicly — every request that " +
 				"sends no `Authorization` header will run under this account. Unset it for a " +

@@ -99,7 +99,7 @@ export function noApiKeyMessage(): string {
  * An unrecognised value falls back rather than throwing, so a typo cannot stop
  * the server starting.
  */
-function flag(raw: string | undefined, fallback: boolean): boolean {
+export function flag(raw: string | undefined, fallback: boolean): boolean {
 	if (raw == null || raw.trim() === "") return fallback;
 	const value = raw.trim().toLowerCase();
 
