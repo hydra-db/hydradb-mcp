@@ -7,7 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-28
+
 ### Changed
+
+- The README calls the client Devin Desktop, its new name (it was Windsurf), and
+  lists its config paths: `~/.config/devin/mcp_config.json` on macOS and Linux,
+  `%APPDATA%\devin\mcp_config.json` on Windows, and `.devin/mcp_config.json` in
+  a project.
 
 - With no API key, the stdio server's setup choice installs SelfGraph with
   `pip install "selfgraph[mcp,kuzu]"`. Before, it said `selfgraph[mcp]`, and
