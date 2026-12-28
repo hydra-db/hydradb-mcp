@@ -277,7 +277,7 @@ test("POST / without credentials is 401 with a WWW-Authenticate header", async (
 	const message: string = JSON.parse(res.body).error.message;
 	assert.match(message, /Authorization/);
 	// A caller without an account gets a command it can run, not only a sign-up page.
-	assert.ok(message.includes("npx -y @hydradb/setup@latest init -y --agent generic --claimable"), message);
+	assert.ok(message.includes("npx -y @hydradb/setup@latest init -y --agent generic --claimable --email <address>"), message);
 });
 
 test("POST /mcp without credentials is 401 with a WWW-Authenticate header", async () => {
