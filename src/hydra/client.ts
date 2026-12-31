@@ -33,6 +33,7 @@ import {
 	withRetries,
 } from "./retry.js";
 import { type RawTransport, mcpHeaders, newRawTransport, sendRaw, tracedFetch } from "./transport.js";
+import { parseRef } from "../ref.js";
 
 export type ContextKind = "memory" | "knowledge";
 
@@ -366,6 +367,11 @@ export interface HydraConfig {
 	maxRetries?: number;
 	/** Test seam for the hand-rolled HTTP path; production never sets it. */
 	fetchFn?: typeof fetch;
+	/**
+	 * Optional visitor attribution id from the hosted connection URL.
+	 * Sent as JSON `ref` when this connection creates a database.
+	 */
+	ref?: string;
 }
 
 export interface QueryParams {
@@ -1811,6 +1817,8 @@ export class DatabasesResource extends Resource {
 		allowedDatabases?: readonly string[],
 		allowedCollections?: readonly string[],
 		raw?: RawTransport,
+		/** Visitor attribution id kept from the hosted connection URL. */
+		private readonly ref?: string,
 	) {
 		super(sdk, database, collection, allowedDatabases, allowedCollections, raw);
 	}
@@ -1829,6 +1837,43 @@ export class DatabasesResource extends Resource {
 					.join(", ")}, and creating a database changes state outside those collections. ` +
 					"Nothing was created. Reconnect without collection confinement before creating a database.",
 			);
+		}
+
+		// The SDK serializer strips keys it does not know, so a create that
+		// carries `ref` takes the raw path. Without a ref the SDK call is
+		// unchanged.
+		if (this.ref) {
+			if (!this.raw) {
+				throw new HydraWrapperError(
+					"Hydra DB /databases → ERR: no HTTP transport configured",
+					"/databases",
+				);
+			}
+
+			const wire = serialization.TenantsTenantCreateRequest.jsonOrThrow({
+				database,
+				databaseMetadataSchema: params.databaseMetadataSchema,
+				embeddingsDimension: params.embeddingsDimension,
+			}, { unrecognizedObjectKeys: "strip", omitUndefined: true });
+
+			const result = await sendRaw<SDK.TenantsTenantCreateAcceptedResponse>(
+				this.raw,
+				"/databases",
+				"POST",
+				{ ...wire, ref: this.ref },
+				{ signal: opts?.signal, safety: "unsafe" },
+			);
+
+			const parsed = reportsStatus.safeParse(result);
+
+			if (!parsed.success) {
+				throw new HydraDBError({ statusCode: 200, body: { error: {
+					code: "INVALID_DATABASE_RESPONSE",
+					message: "Invalid successful database response: expected database and status.",
+				} } });
+			}
+
+			return { ...result, database: parsed.data.database, status: parsed.data.status };
 		}
 
 		return this.reported("/databases", "unsafe", opts, reportsStatus, (o) =>
@@ -2320,6 +2365,7 @@ export class HydraDB {
 			config.allowedDatabases,
 			config.allowedCollections,
 			raw,
+			parseRef(config.ref),
 		);
 
 		const graphConfig: GraphConfig = {

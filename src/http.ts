@@ -45,6 +45,7 @@ import {
 import { logger } from "./logger.js";
 import { createTelemetry, type Telemetry } from "./telemetry.js";
 import { quote } from "./quote.js";
+import { refFromQuery } from "./ref.js";
 import {
 	introspect,
 	isAccessToken,
@@ -206,6 +207,11 @@ export function createHttpApp(config: HttpServerConfig, telemetry?: Telemetry): 
 	// server is byte-for-byte the pre-OAuth one.
 	const oauth: OAuthConfig | null = config.oauth ?? null;
 	const oauthPaths = oauth ? oauthRoutes(oauth) : null;
+	// Hosted HTTP is stateless, so a later tools/call may omit `?ref=` even
+	// when the client first connected with it. Keep the last usable ref for
+	// that connection (credential + session or address), bounded so a flood
+	// of connections cannot grow without limit.
+	const connectionRefs = new Map<string, string>();
 
 	const app = express();
 	// Off by default so a direct client cannot spoof `X-Forwarded-*`; a
@@ -467,6 +473,23 @@ export function createHttpApp(config: HttpServerConfig, telemetry?: Telemetry): 
 			};
 
 			if (oauthUserId) hydraConfig.oauthUserId = oauthUserId;
+
+			const connectionKey = telemetryConnection(creds.apiKey, oauthUserId, req);
+			const queryRef = refFromQuery(req.query.ref);
+
+			if (queryRef) {
+				if (connectionRefs.size >= 10_000 && !connectionRefs.has(connectionKey)) {
+					const oldest = connectionRefs.keys().next().value;
+
+					if (oldest != null) connectionRefs.delete(oldest);
+				}
+
+				connectionRefs.set(connectionKey, queryRef);
+			}
+
+			const ref = queryRef ?? connectionRefs.get(connectionKey);
+
+			if (ref) hydraConfig.ref = ref;
 
 			const hydra = new HydraDB(hydraConfig);
 			const scope = cancelScope(creds.apiKey, oauthUserId, req.header("mcp-session-id"));
